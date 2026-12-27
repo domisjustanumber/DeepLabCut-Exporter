@@ -1,40 +1,28 @@
 # DeepLabCut Exporter
 
-Tools that convert a trained [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) pose
-model to ONNX. The exported model then runs without DLC, DLC-live or SkellyClicker installed.
+Trains [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) models, and exports a trained model
+for [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the exported
+model with no DLC installation.
 
-The code is copied from [freemocap/skellytracker](https://github.com/freemocap/skellytracker). See
-[PROVENANCE.md](PROVENANCE.md) for the source commit and what changed.
-
-## Contents
+**Status: in work.** The training code works on its own. The export is not written yet.
 
 | Folder | Purpose |
 |---|---|
-| [`dlc_inference/`](dlc_inference/README.md) | Rebuilds the model without DLC, loads the checkpoint and exports ONNX. Also checks the export matches the original. |
-| [`dlc_training/`](dlc_training/README.md) | Separate environment with DLC 3.0.2 for training and for producing reference predictions. |
-| [`research/`](research/) | Notes on DLC architecture and on running inference without DLC. |
-| [`tools/`](tools/) | Checks the citations in [`references.bib`](references.bib). |
+| [`training/`](training/) | The DLC environment, and the scripts of each training project |
+| [`training/projects/openfield-mouse/`](training/projects/openfield-mouse/) | The public example of DLC: a mouse with 4 points |
+| [`training/projects/benchy/`](training/projects/benchy/README.md) | An experiment that tracks a 3D-printed boat |
+| [`decisions/`](decisions/README.md) | Why the repository is as it is |
+| [`research/`](research/README.md) | Notes on DLC and on inference without DLC |
 
 ## Setup
 
-Each tool folder is its own [uv](https://docs.astral.sh/uv/) project. Each needs Python 3.11 and
-pins its dependencies in `uv.lock`, with PyTorch from the CUDA 12.6 index:
+The repository has two [uv](https://docs.astral.sh/uv/) environments, both with Python 3.13.18:
 
 ```sh
-cd dlc_inference   # or dlc_training
-uv sync --frozen
-```
-
-Keep the two environments separate. Read each folder's README before you run anything.
-
-## Citations
-
-See [CITATIONS.md](CITATIONS.md). To check the references:
-
-```sh
-python -B tools/check_references.py
+uv sync --frozen                      # the exporter
+cd training && uv sync --frozen       # DLC, with PyTorch for CUDA 12.6
 ```
 
 ## License
 
-AGPL-3.0-or-later, the license of skellytracker. See [LICENSE](LICENSE).
+AGPL-3.0-or-later, the license of skellytracker. See [LICENSE](LICENSE) and [PROVENANCE.md](PROVENANCE.md).

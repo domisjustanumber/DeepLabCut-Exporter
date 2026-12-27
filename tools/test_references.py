@@ -5,7 +5,7 @@ from unittest.mock import patch
 from check_references import check, citation_keys, parse_bib, validate_entries
 
 VALID = r'''@misc{example,
-  author = {{Example Project}}, title = {A {GPU} guide with \{escaped\} braces},
+  author = {Example Project}, title = {A {GPU} guide with \{escaped\} braces},
   url = {https://example.org/guide}, urldate = {2026-10-10},
   review = {excerpt}, note = {Selected sections read}, claim = {Describes a graph}
 }'''
@@ -23,6 +23,14 @@ class ReferencesTests(unittest.TestCase):
                      VALID + ' trailing garbage', VALID.replace('{excerpt}', '{excerpt} # {other}')):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 parse_bib(text)
+
+    def test_biblatex_entry_types(self):
+        for kind in ('online', 'software', 'dataset', 'report', 'thesis', 'electronic', 'www', 'techreport'):
+            with self.subTest(kind=kind):
+                self.assertEqual(set(parse_bib(VALID.replace('@misc', '@' + kind))), {'example'})
+        for kind in ('set', 'xdata', 'customa', 'artwork', 'webpage'):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                parse_bib(VALID.replace('@misc', '@' + kind))
 
     def test_duplicate_keys_and_fields_fail(self):
         for text in (VALID + VALID, VALID.replace('review =', 'title = {Other}, review =')):
@@ -52,10 +60,12 @@ class ReferencesTests(unittest.TestCase):
                          {'known', 'missing', 'code'})
         self.assertEqual(citation_keys('decorator @property and array[index]'), set())
         self.assertEqual(citation_keys('["@scope/package"] and [@user](https://example.org)'), set())
+        self.assertEqual(citation_keys("TimeCreated[@SystemTime>='{since}'] and [@id=3]"), set())
+        self.assertEqual(citation_keys('[@a]; [-@b; @c.d, p. 3] [@e chap. 2]'), {'a', 'b', 'c.d', 'e'})
 
     def test_repository_check_reports_unknown_key_and_skips_dependency_directories(self):
         root = Path('/repository')
-        directories = ['node_modules', 'docs']
+        directories = ['node_modules', 'repos', '.agents', '.codex', 'docs']
         def read(path, **kwargs):
             return VALID if path.name == 'references.bib' else 'Known [@example]; unknown [@missing]'
         with patch('check_references.os.walk', return_value=[(str(root), directories, ['note.md'])]), \
@@ -64,6 +74,14 @@ class ReferencesTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(directories, ['docs'])
         self.assertEqual(errors, ['note.md: unknown citation missing'])
+
+    def test_repository_check_reads_toml_comments(self):
+        root = Path('/repository')
+        def read(path, **kwargs):
+            return VALID if path.name == 'references.bib' else '# A comment [@missing]\nkey = "value"'
+        with patch('check_references.os.walk', return_value=[(str(root), [], ['pyproject.toml'])]), \
+             patch.object(Path, 'read_text', read), patch.object(Path, 'is_symlink', return_value=False):
+            self.assertEqual(check(root)[1], ['pyproject.toml: unknown citation missing'])
 
 
 if __name__ == '__main__':

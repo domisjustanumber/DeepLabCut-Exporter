@@ -1,22 +1,27 @@
 # Provenance
 
-The two folders of this repository are a byte copy from
+The training code of this repository is a copy from
 [freemocap/skellytracker](https://github.com/freemocap/skellytracker), branch `development`, commit
 `d683dda4` (2026-12-01).
 
 | Folder here | Path in skellytracker |
 |---|---|
-| `dlc_training/` | `tools/dlc_training/` |
-| `dlc_inference/` | `tools/dlc_inference/` |
+| `training/projects/benchy/`, `training/projects/openfield-mouse/` | `tools/dlc_training/` |
+
+The commit `36eb0c7` of this repository also has a copy of `tools/dlc_inference/`. This branch does not use it.
 
 `LICENSE` is the license file of skellytracker at that commit (AGPL-3.0-or-later).
 
-Changes after the copy: absolute paths in a user folder are replaced with `<user-folder>`, and
-`dlc_training/finalize_recording.py` takes the skellyforge tools folder as `--forge-tools`. No other
-copied file is changed. The work that is still open:
+Changes after the copy:
 
-- The DLC model goes through the model addition workflow of the exporter guide. The plan is
-  "Later item C" of `specs/sidecar-implementation-plan.md` in skellytracker.
+- Absolute paths in a user folder are replaced with `<user-folder>`.
+- `training/projects/benchy/finalize_recording.py` takes the skellyforge tools folder as `--forge-tools`.
+- `training/pyproject.toml` runs Python 3.13.18.
+- One matrix product in `publish_pose_dataset.py` and `test_direct_pose_model.py` has spaces around `@`.
+  Without them, the private-data check reads it as an email address.
+
+Not copied:
+
 - These related files stayed in skellytracker at that commit. This repository has no copy:
   `skellytracker/core/detectors/keypoint_detectors/dlc/`, `skellytracker/core/config/dlc_import.py`,
   `skellytracker/core/config/dlc_conversion.py`, the tests `skellytracker/tests/test_dlc_*.py`, and
@@ -25,13 +30,8 @@ copied file is changed. The work that is still open:
 
 ## Citations
 
-`CITATIONS.md`, `tools/check_references.py` and `tools/test_references.py` are byte copies of the
-same files of skellytracker at that commit. `references.bib` holds the 32 entries of the upstream
-`references.bib` that only the DLC files cite (64 entries there). No entry is changed. skellytracker
-keeps the other 32 entries (skellytracker ADR-S3VQ).
-
-`python -B tools/check_references.py` prints "32 references; 0 errors", and the 8 tests of
-`tools/test_references.py` pass.
+`references.bib` holds the 32 entries of the upstream `references.bib` that only the DLC files cite.
+No entry is changed. `CITATIONS.md` and the check tools come from the bootstrap kit.
 
 ## Research notes
 
