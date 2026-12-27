@@ -4,11 +4,11 @@ Trains [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) models, and 
 for [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the exported
 model with no DLC installation.
 
-**Status: in work.** The training code works on its own. The export is not written yet.
+**Status: in work.** The training command works. The export is not written yet.
 
 | Folder | Purpose |
 |---|---|
-| [`training/`](training/) | The DLC environment, and the scripts of each training project |
+| [`training/`](training/README.md) | The DLC environment, the training command, and the scripts of each training project |
 | [`training/projects/openfield-mouse/`](training/projects/openfield-mouse/) | The public example of DLC: a mouse with 4 points |
 | [`training/projects/benchy/`](training/projects/benchy/README.md) | An experiment that tracks a 3D-printed boat |
 | [`decisions/`](decisions/README.md) | Why the repository is as it is |
