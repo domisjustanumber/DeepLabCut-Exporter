@@ -1,0 +1,240 @@
+"""Export a trained single-animal DeepLabCut (DLC) project to ONNX files.
+
+    uv run python export.py PROJECT/config.yaml OUTPUT --model-id dlc-mouse4 --license license.yaml --shuffle 1
+
+It also takes a project that another tool trained, for example the GUI of DLC. OUTPUT is a new folder. It gets:
+
+- one fp32 ONNX file for each verification batch, from the normalized image to the raw heatmaps and offsets;
+- `export.json`: what the sidecar needs, with the field names of the sidecar spec, and the lineage of the files;
+- `raw_reference.npz`: a random input and the outputs of DLC for it, for `deeplabcut_exporter/parity/raw_outputs.py`.
+
+Run it two times. The two `export.json` files must be equal.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+
+os.environ.setdefault("DLClight", "True")
+os.environ.setdefault("MPLBACKEND", "Agg")
+
+import numpy as np
+import onnx
+import torch
+import yaml
+
+BATCHES = (1, 2, 3, 6)
+OPSET = 23  # The newest opset that the exporter of torch 2.14.1 supports (ONNX_MAX_OPSET).
+SUPPORTED_BACKBONES = ("ResNet", "HRNet")
+
+
+class RawOutputs(torch.nn.Module):
+    """The model with no sigmoid and no decode: skellytracker does those from the sidecar."""
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        self.names = ["heatmap"]
+        if model.heads["bodypart"].predictor.location_refinement:
+            self.names.append("locref")
+
+    def forward(self, image):
+        outputs = self.model(image)["bodypart"]
+        return tuple(outputs[name] for name in self.names)
+
+
+def describe_model(project_cfg, model_cfg) -> dict:
+    """The input and the decode of a model, in the terms of the sidecar spec. Refuse a model that does not fit."""
+    from deeplabcut.pose_estimation_pytorch.task import Task
+
+    backbone = model_cfg["model"]["backbone"]["type"]
+    heads = {name: head["type"] for name, head in model_cfg["model"]["heads"].items()}
+    method = Task(model_cfg["method"])
+    if project_cfg["multianimalproject"]:
+        raise ValueError("Multi-animal projects are not supported")
+    if method != Task.BOTTOM_UP or backbone not in SUPPORTED_BACKBONES or heads != {"bodypart": "HeatmapHead"}:
+        raise ValueError(
+            f"Not supported: method {method.name}, backbone {backbone}, heads {heads}. "
+            "Use a single-animal ResNet or HRNet with the heatmap head"
+        )
+
+    # Each transform here changes the picture that the network sees, so an unknown one must not pass.
+    transforms = {name: value for name, value in dict(model_cfg["data"]["inference"]).items() if value}
+    padding = transforms.pop("auto_padding", None) or {}
+    if transforms.pop("normalize_images", None) is not True:
+        raise ValueError("Not supported: data.inference.normalize_images must be true")
+    transforms |= {name: padding[name] for name in ("min_width", "min_height") if padding.get(name)}
+    if transforms:
+        raise ValueError(f"Not supported: data.inference has {transforms}. Remove it, and train again")
+
+    predictor = model_cfg["model"]["heads"]["bodypart"]["predictor"]
+    if not predictor["apply_sigmoid"] and not predictor["clip_scores"]:
+        raise ValueError("Not supported: the scores have no limit. Set clip_scores or apply_sigmoid of the predictor")
+    refined = predictor["location_refinement"]
+    return {
+        "input": {
+            "color_order": model_cfg["data"]["colormode"].lower(),
+            "normalization": "imagenet",
+            "divisors_wh": [padding.get("pad_width_divisor") or 1, padding.get("pad_height_divisor") or 1],
+        },
+        "decode": {
+            "method": "heatmap",
+            "score_activation": "sigmoid" if predictor["apply_sigmoid"] else "none",
+            "cell_offset": 0.5,
+            "refinement": "offsets" if refined else "none",
+            **({"offset_scale": predictor["locref_std"]} if refined else {}),
+        },
+    }
+
+
+def read_license(path: Path) -> dict:
+    """Read the `license` block of the sidecar. The sidecar writer checks each field again."""
+    block = yaml.safe_load(path.read_text(encoding="utf-8"))
+    block = block.get("license") if isinstance(block, dict) else None
+    model = block.get("model") if isinstance(block, dict) else None
+    if not isinstance(model, dict) or model.get("id") in (None, "", "unknown"):
+        raise ValueError(f"{path}: license.model.id must name the license of the model")
+    if not block.get("training_data"):
+        raise ValueError(f"{path}: license.training_data must list each dataset")
+    try:
+        json.dumps(block)
+    except TypeError as error:
+        raise ValueError(f"{path}: put quotes around each date in license ({error})") from error
+    return block
+
+
+def input_size(training_sizes: list[list[int]], divisors: list[int], size: tuple[int, int] | None) -> list[int]:
+    """The width and height of the input: the size of the training images, rounded up to what the network accepts."""
+    if size is None:
+        if len(training_sizes) != 1:
+            raise ValueError(f"The training images have these sizes: {training_sizes}. Give one with --size")
+        size = training_sizes[0]
+    return [-(-side // divisor) * divisor for side, divisor in zip(size, divisors, strict=True)]
+
+
+def remove_debug_text(proto: onnx.ModelProto) -> None:
+    """Remove the notes of torch. They hold the stack trace of each node, with the folder paths of this computer."""
+    if proto.functions:
+        raise ValueError("The export has local functions, which this step does not clean")
+    graph = proto.graph
+    for item in (proto, graph, *graph.node, *graph.input, *graph.output, *graph.initializer, *graph.value_info):
+        item.ClearField("metadata_props")
+        item.ClearField("doc_string")
+
+
+def to_onnx(raw: RawOutputs, batch: int, width: int, height: int) -> tuple[bytes, dict]:
+    proto = torch.onnx.export(
+        raw,
+        (torch.zeros(batch, 3, height, width),),
+        dynamo=True,
+        opset_version=OPSET,
+        input_names=["image"],
+        output_names=raw.names,
+        verbose=False,
+    ).model_proto
+    remove_debug_text(proto)
+    onnx.checker.check_model(proto, full_check=True)
+    data = proto.SerializeToString(deterministic=True)
+    return data, {
+        "batch": batch,
+        "precision": "fp32",
+        "opset": proto.opset_import[0].version,
+        "ir_version": proto.ir_version,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "bytes": len(data),
+        "published": None,
+    }
+
+
+def export(
+    config: Path, output: Path, model_id: str, license_file: Path, shuffle: int = 1, size: tuple[int, int] | None = None
+) -> dict:
+    import deeplabcut
+    from deeplabcut.pose_estimation_pytorch.apis.utils import get_model_snapshots
+    from deeplabcut.pose_estimation_pytorch.data.dlcloader import DLCLoader
+    from deeplabcut.pose_estimation_pytorch.models.model import PoseModel
+    from deeplabcut.pose_estimation_pytorch.task import Task
+
+    if output.exists():
+        raise FileExistsError(f"{output} exists. Give a new folder")
+    license_block = read_license(license_file)
+    loader = DLCLoader(config, shuffle=shuffle)
+    facts = describe_model(loader.project_cfg, loader.model_cfg)
+    keypoints = list(loader.model_cfg["metadata"]["bodyparts"])
+    skeleton = [list(pair) for pair in loader.project_cfg["skeleton"] or []]
+    unknown = {name for pair in skeleton for name in pair} - set(keypoints)
+    if unknown:
+        raise ValueError(f"The skeleton of config.yaml names unknown body parts: {sorted(unknown)}")
+    loader.load_data("train")  # DLC finds the image sizes only when it reads the labels.
+    training_sizes = sorted([int(w), int(h)] for h, w in loader.image_resolutions())
+    width, height = input_size(training_sizes, facts["input"].pop("divisors_wh"), size)
+
+    # The last snapshot of DLC is the best one, when the training found a best one.
+    checkpoint = get_model_snapshots(-1, loader.model_folder, Task(loader.model_cfg["method"]))[0].path
+    model = PoseModel.build(loader.model_cfg["model"])
+    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True)["model"], strict=True)
+    raw = RawOutputs(model).eval()
+    facts["decode"]["stride"] = model.get_stride("bodypart")
+
+    image = np.random.default_rng(0).standard_normal((max(BATCHES), 3, height, width), np.float32)
+    with torch.inference_mode():
+        values = [value.numpy() for value in raw(torch.from_numpy(image))]
+    results = dict(zip(raw.names, values, strict=True))
+    files = {f"{model_id}-{width}x{height}_b{b}_fp32.onnx": to_onnx(raw, b, width, height) for b in BATCHES}
+    record = {
+        "model_id": model_id,
+        "net_type": loader.model_cfg["net_type"],
+        "keypoints": keypoints,
+        "skeleton": skeleton,
+        "input": {"size_wh": [width, height], **facts["input"]},
+        "decode": facts["decode"],
+        "outputs": {name: list(value.shape[1:]) for name, value in results.items()},
+        "license": license_block,
+        "checkpoint": {
+            "name": checkpoint.name,
+            "sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+            "training_image_sizes_wh": training_sizes,
+        },
+        "export_tools": {"deeplabcut": deeplabcut.__version__, "torch": torch.__version__},
+        "files": {name: entry for name, (_, entry) in files.items()},
+    }
+
+    # Write only now: a refused model must not leave a folder that blocks the next try.
+    output.mkdir(parents=True)
+    for name, (data, _) in files.items():
+        (output / name).write_bytes(data)
+    np.savez(output / "raw_reference.npz", image=image, **results)
+    (output / "export.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+def parse_size(text: str) -> tuple[int, int]:
+    width, height = text.split("x")
+    return int(width), int(height)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("config", type=Path, help="config.yaml of the DLC project")
+    parser.add_argument("output", type=Path, help="a new folder")
+    parser.add_argument("--model-id", required=True, help="for example dlc-mouse4")
+    parser.add_argument(
+        "--license",
+        type=Path,
+        required=True,
+        help="YAML file with the `license` block of the sidecar. List ImageNet with `use: pretraining` "
+        "when the training started from the ImageNet weights of DLC (its default)",
+    )
+    parser.add_argument("--shuffle", type=int, default=1, help="the number of the training set")
+    parser.add_argument("--size", type=parse_size, help="WIDTHxHEIGHT. The default is the size of the training images")
+    args = parser.parse_args()
+    record = export(
+        args.config.resolve(), args.output.resolve(), args.model_id, args.license, args.shuffle, args.size
+    )
+    print(f"Wrote {len(record['files'])} files to {args.output}")
+
+
+if __name__ == "__main__":
+    main()

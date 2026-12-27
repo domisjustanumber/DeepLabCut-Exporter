@@ -2,7 +2,7 @@
 
     uv run python -m deeplabcut_exporter.parity.raw_outputs EXPORT_FOLDER
 
-EXPORT_FOLDER is the output of `raw_export.py`. The CPU EP of skellytracker runs each file.
+EXPORT_FOLDER is the output of `training/export.py`. The CPU EP of skellytracker runs each file.
 """
 
 import argparse

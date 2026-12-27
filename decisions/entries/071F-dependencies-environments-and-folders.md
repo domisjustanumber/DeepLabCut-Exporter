@@ -10,9 +10,11 @@
 2. **Two environments.** The root `pyproject.toml` is the exporter environment. `training/pyproject.toml`
    is the DLC environment: training, the raw export and the reference values use it. Both run Python
    3.13.18.
-3. **Folders.** `deeplabcut_exporter/` is the package. `training/` holds the training command, and
-   `training/projects/<name>/` holds the scripts of one project. A DLC project with no scripts of its
-   own needs no folder here.
+3. **Folders.** `deeplabcut_exporter/` is the package, and it never imports DLC. `training/` holds each
+   program that needs DLC: the training command and the raw export. `training/projects/<name>/` holds the
+   scripts of one project. A DLC project with no scripts of its own needs no folder here. A project folder
+   holds only work on a DLC model (user). The other experiments of Benchy are deleted, and
+   [a note](../../research/benchy-other-models.md) keeps their conclusions.
 4. **Data.** Images, videos, checkpoints and DLC projects stay outside git.
 
 ## Reason

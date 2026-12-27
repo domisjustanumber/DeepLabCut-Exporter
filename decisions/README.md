@@ -21,7 +21,7 @@ These entries are `accepted`.
 |---|----------|--------|
 | [0001](entries/0001-decision-log-agents-md-and-private-data.md) | Decision log and its rules; `AGENTS.md` files hold the instructions; `plans/` is local; no private data | accepted |
 | [071F](entries/071F-dependencies-environments-and-folders.md) | skellytracker at a pinned commit; a DLC environment in `training/`; one folder for each training project with scripts | accepted |
-| [3Q1M](entries/3Q1M-raw-export-with-torch-at-opset-23.md) | The raw export: torch at opset 23 from the handover folder, with no decode and no notes of torch | accepted |
+| [3Q1M](entries/3Q1M-raw-export-with-torch-at-opset-23.md) | The raw export: one command from the DLC project, torch at opset 23, with no decode and no notes of torch | accepted |
 | [80CM](entries/80CM-kit-version-skipped-units-and-answers.md) | Kit version 1.0.0-alpha.0, the skipped units and the kit answers | accepted |
 | [WYN4](entries/WYN4-scope-training-and-export-in-one-repository.md) | The repository trains and exports DLC models: single-animal ResNet and HRNet first, with raw heatmaps | accepted |
 
