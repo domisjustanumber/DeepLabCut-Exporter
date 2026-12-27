@@ -17,8 +17,8 @@ Changes after the copy:
 - Absolute paths in a user folder are replaced with `<user-folder>`.
 - `training/projects/benchy/finalize_recording.py` takes the skellyforge tools folder as `--forge-tools`.
 - `training/pyproject.toml` runs Python 3.13.18.
-- One matrix product in `publish_pose_dataset.py` and `test_direct_pose_model.py` has spaces around `@`.
-  Without them, the private-data check reads it as an email address.
+- The YOLO comparison, the direct pose network and the screening dashboard of Benchy are deleted.
+  [`research/benchy-other-models.md`](research/benchy-other-models.md) keeps their conclusions.
 
 Not copied:
 

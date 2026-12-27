@@ -21,4 +21,5 @@ A note has these parts:
 | Note | Subject |
 |---|---|
 | [Independent inference](dlc-independent-inference.md) | How to run a DLC model with no DLC installation |
+| [Benchy: models that are not DeepLabCut](benchy-other-models.md) | YOLO and a direct pose network on the boat of the project Benchy |
 | [DLC tracker audit](dlc-tracker-research.md) | How a DLC tracker can fit into skellytracker. Its recommendation is superseded. |
