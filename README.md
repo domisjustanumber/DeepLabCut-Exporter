@@ -4,13 +4,15 @@ Trains [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) models, and 
 for [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the exported
 model with no DLC installation.
 
-**Status: in work.** The training command works. The export is not written yet.
+**Status: in work.** The training command and the raw ONNX export work. The sidecar, the fp16
+files and the comparison on real images are not written yet.
 
 | Folder | Purpose |
 |---|---|
 | [`training/`](training/README.md) | The DLC environment, the training command, and the scripts of each training project |
 | [`training/projects/openfield-mouse/`](training/projects/openfield-mouse/) | The public example of DLC: a mouse with 4 points |
 | [`training/projects/benchy/`](training/projects/benchy/README.md) | An experiment that tracks a 3D-printed boat |
+| `deeplabcut_exporter/` | The exporter |
 | [`decisions/`](decisions/README.md) | Why the repository is as it is |
 | [`research/`](research/README.md) | Notes on DLC and on inference without DLC |
 
@@ -22,6 +24,18 @@ The repository has two [uv](https://docs.astral.sh/uv/) environments, both with 
 uv sync --frozen                      # the exporter
 cd training && uv sync --frozen       # DLC, with PyTorch for CUDA 12.6
 ```
+
+## Export
+
+Train a model and write its handover folder first ([`training/`](training/README.md)). Then run from this folder:
+
+```sh
+uv run --project training python deeplabcut_exporter/families/heatmap/raw_export.py HANDOVER OUTPUT --model-id dlc-mouse4
+uv run python -m deeplabcut_exporter.parity.raw_outputs OUTPUT
+```
+
+The first command writes the ONNX files. The second one runs them with skellytracker and compares the
+raw outputs with those of DLC.
 
 ## License
 

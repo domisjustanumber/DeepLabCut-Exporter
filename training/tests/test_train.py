@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,11 +12,13 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import cv2
 import numpy as np
+import onnx
 import pandas as pd
 import pytest
 import torch
 import train
 
+ROOT = Path(__file__).parents[2]
 NAMES = ["nose", "tail"]
 WIDTH, HEIGHT = 128, 96
 LICENSE = """license:
@@ -80,6 +83,39 @@ def test_train_then_handover(project, tmp_path, net_type):
         train.train(project, net_type, 1, "cpu", 1, 4)
     with pytest.raises(FileExistsError):
         train.write_handover(project, output, tmp_path / "license.yaml", 1)
+
+
+    check_raw_export(output, tmp_path, net_type)
+
+
+def check_raw_export(handover, tmp_path, net_type):
+    """Export two times in two processes, and compare the files with DLC in the exporter environment."""
+    script = ROOT / "deeplabcut_exporter/families/heatmap/raw_export.py"
+    folders = [tmp_path / "export1", tmp_path / "export2"]
+    size = {"resnet_50": "128x96", "hrnet_w18": "130x90"}[net_type]
+    runs = [
+        subprocess.Popen([sys.executable, str(script), str(handover), str(folder), "--model-id", "dots", "--size", size])
+        for folder in folders
+    ]
+    assert [run.wait() for run in runs] == [0, 0]
+    first, second = (json.loads((folder / "export.json").read_text(encoding="utf-8")) for folder in folders)
+    assert first == second
+
+    # HRNet needs multiples of 32. The heatmaps have one cell more than the size divided by the stride.
+    width, height, stride = {"resnet_50": (128, 96, 8), "hrnet_w18": (160, 96, 2)}[net_type]
+    cells = [height // stride + 1, width // stride + 1]
+    assert first["input_size_wh"] == [width, height]
+    assert first["outputs"] == {"heatmap": [2, *cells], "offsets": [4, *cells]}
+    assert first["decode"]["stride"] == stride
+    assert first["decode"]["offset_scale"] == 7.2801
+    assert [facts["batch"] for facts in first["files"].values()] == [1, 2, 3, 6]
+    for name in first["files"]:
+        data = (folders[0] / name).read_bytes()
+        assert b".py" not in data, "the file holds a stack trace"
+        assert not any(node.metadata_props for node in onnx.load_from_string(data).graph.node)
+
+    command = ["uv", "run", "--project", str(ROOT), "python", "-m", "deeplabcut_exporter.parity.raw_outputs"]
+    subprocess.run([*command, str(folders[0])], cwd=ROOT, check=True)
 
 
 def test_other_networks_are_refused_before_training(project):
