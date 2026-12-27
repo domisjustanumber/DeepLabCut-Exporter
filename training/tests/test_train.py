@@ -88,6 +88,18 @@ def test_train_then_handover(project, tmp_path, net_type):
     check_raw_export(output, tmp_path, net_type)
 
 
+def test_each_network_trains_on_the_same_images(project, monkeypatch):
+    import deeplabcut
+    from deeplabcut.pose_estimation_pytorch.data.dlcloader import DLCLoader
+
+    monkeypatch.setattr(deeplabcut, "train_network", lambda *args, **kwargs: None)
+    train.train(project, "resnet_50", 1, "cpu", 1, 4)
+    train.train(project, "hrnet_w18", 2, "cpu", 1, 4)
+    first, second = ({k: sorted(map(int, v)) for k, v in DLCLoader(project, shuffle=n).split.items()} for n in (1, 2))
+    assert first == second
+    assert len(first["test"]) == 2
+
+
 def check_raw_export(handover, tmp_path, net_type):
     """Export two times in two processes, and compare the files with DLC in the exporter environment."""
     script = ROOT / "deeplabcut_exporter/families/heatmap/raw_export.py"

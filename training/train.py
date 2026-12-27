@@ -17,6 +17,7 @@ os.environ.setdefault("DLClight", "True")
 os.environ.setdefault("MPLBACKEND", "Agg")
 
 SUPPORTED_BACKBONES = ("ResNet", "HRNet")
+SPLIT_SEED = 42
 
 
 def check_supported(project_cfg, model_cfg) -> None:
@@ -57,6 +58,7 @@ def train(
     config: Path, net_type: str, shuffle: int, device: str | None, epochs: int | None, batch_size: int | None
 ) -> None:
     import deeplabcut
+    import numpy as np
     from deeplabcut.core.engine import Engine
     from deeplabcut.pose_estimation_pytorch.data.dlcloader import DLCLoader
     from deeplabcut.utils.auxiliaryfunctions import read_config
@@ -65,6 +67,8 @@ def train(
     iteration = read_config(config)["iteration"]
     if any(config.parent.glob(f"dlc-models-pytorch/iteration-{iteration}/*shuffle{shuffle}")):
         raise FileExistsError(f"Shuffle {shuffle} of this project exists. Use a new --shuffle number")
+    # DLC splits the images with the global generator. Each network must get the same split.
+    np.random.seed(SPLIT_SEED)
     deeplabcut.create_training_dataset(
         config, Shuffles=[shuffle], net_type=net_type, engine=Engine.PYTORCH, userfeedback=False
     )
