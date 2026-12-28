@@ -29,9 +29,10 @@ import yaml
 from onnxconverter_common.float16 import convert_float_to_float16
 
 BATCHES = (1, 2, 3, 6)
-OPSET = 23  # The newest opset that the exporter of torch 2.14.1 supports (ONNX_MAX_OPSET).
+# 23 is the newest opset that the exporter of torch 2.14.1 supports (ONNX_MAX_OPSET). From opset 21, the CUDA EP runs a
+# part of each GroupNormalization of the ResNet on the CPU. At opset 20, torch writes InstanceNormalization in its place.
+OPSETS = {"ResNet": 20, "HRNet": 23}
 FP16_SETTINGS = {"keep_io_types": True}
-SUPPORTED_BACKBONES = ("ResNet", "HRNet")
 
 
 class RawOutputs(torch.nn.Module):
@@ -58,7 +59,7 @@ def describe_model(project_cfg, model_cfg) -> dict:
     method = Task(model_cfg["method"])
     if project_cfg["multianimalproject"]:
         raise ValueError("Multi-animal projects are not supported")
-    if method != Task.BOTTOM_UP or backbone not in SUPPORTED_BACKBONES or heads != {"bodypart": "HeatmapHead"}:
+    if method != Task.BOTTOM_UP or backbone not in OPSETS or heads != {"bodypart": "HeatmapHead"}:
         raise ValueError(
             f"Not supported: method {method.name}, backbone {backbone}, heads {heads}. "
             "Use a single-animal ResNet or HRNet with the heatmap head"
@@ -128,17 +129,20 @@ def remove_debug_text(proto: onnx.ModelProto) -> None:
         item.ClearField("doc_string")
 
 
-def to_onnx(raw: RawOutputs, batch: int, width: int, height: int) -> onnx.ModelProto:
+def to_onnx(raw: RawOutputs, batch: int, width: int, height: int, opset: int) -> onnx.ModelProto:
     proto = torch.onnx.export(
         raw,
         (torch.zeros(batch, 3, height, width),),
         dynamo=True,
-        opset_version=OPSET,
+        opset_version=opset,
         input_names=["image"],
         output_names=raw.names,
         verbose=False,
     ).model_proto
     remove_debug_text(proto)
+    if any(tensor.data_type == onnx.TensorProto.INT64 for tensor in proto.graph.initializer):
+        # The batch conversion of skellytracker reads the length of a shape constant in this list as the batch size.
+        proto.graph.ClearField("value_info")
     return proto
 
 
@@ -198,9 +202,10 @@ def export(
     with torch.inference_mode():
         values = [value.numpy() for value in raw(torch.from_numpy(image))]
     results = dict(zip(raw.names, values, strict=True))
+    opset = OPSETS[loader.model_cfg["model"]["backbone"]["type"]]
     files = {}
     for batch in BATCHES:
-        fp32 = to_onnx(raw, batch, width, height)
+        fp32 = to_onnx(raw, batch, width, height, opset)
         for precision, proto in (("fp32", fp32), ("fp16", to_fp16(fp32))):
             files[f"{model_id}-{width}x{height}_b{batch}_{precision}.onnx"] = file_entry(proto, batch, precision)
     record = {

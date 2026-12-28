@@ -118,6 +118,15 @@ def test_the_record_describes_the_model(exports):
     assert files == [(batch, precision) for batch in (1, 2, 3, 6) for precision in ("fp32", "fp16")]
 
 
+def test_the_resnet_has_no_group_normalization(exports):
+    """The CUDA EP runs a part of that operator on the CPU."""
+    net_type, (folder, _) = exports
+    for path in folder.glob("*.onnx"):
+        proto = onnx.load(path)
+        assert proto.opset_import[0].version == {"resnet_50": 20, "hrnet_w18": 23}[net_type]
+        assert "GroupNormalization" not in {node.op_type for node in proto.graph.node}
+
+
 def test_an_fp16_file_calculates_in_float16_and_keeps_float32_inputs_and_outputs(exports):
     folder = exports[1][0]
     fp32, fp16 = (onnx.load(folder / next(p.name for p in folder.glob(f"*_b3_{name}.onnx"))) for name in ("fp32", "fp16"))

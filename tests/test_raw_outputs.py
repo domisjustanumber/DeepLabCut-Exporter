@@ -16,15 +16,15 @@ def folder(tmp_path):
     graph = helper.make_graph(
         [helper.make_node("Add", ["image", "image"], ["heatmap"])],
         "double",
-        [helper.make_tensor_value_info("image", TensorProto.FLOAT, [2, 3, 4, 5])],
-        [helper.make_tensor_value_info("heatmap", TensorProto.FLOAT, [2, 3, 4, 5])],
+        [helper.make_tensor_value_info("image", TensorProto.FLOAT, [3, 3, 4, 5])],
+        [helper.make_tensor_value_info("heatmap", TensorProto.FLOAT, [3, 3, 4, 5])],
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 23)], ir_version=10)
     data = model.SerializeToString()
     (tmp_path / "double.onnx").write_bytes(data)
     record = {
         "outputs": {"heatmap": [3, 4, 5]},
-        "files": {"double.onnx": {"batch": 2, "precision": "fp32", "sha256": hashlib.sha256(data).hexdigest()}},
+        "files": {"double.onnx": {"batch": 3, "precision": "fp32", "sha256": hashlib.sha256(data).hexdigest()}},
     }
     (tmp_path / "export.json").write_text(json.dumps(record), encoding="utf-8")
     image = np.random.default_rng(0).standard_normal((6, 3, 4, 5), np.float32)
@@ -37,7 +37,8 @@ def folder(tmp_path):
 
 
 def test_equal_values_pass(folder):
-    assert compare(folder[0]) == {"double.onnx": {"heatmap": 0.0}}
+    converted = [f"double.onnx converted to batch {batch}" for batch in (1, 2, 6)]
+    assert compare(folder[0]) == {name: {"heatmap": 0.0} for name in ("double.onnx", *converted)}
 
 
 def test_one_wrong_value_is_refused(folder):

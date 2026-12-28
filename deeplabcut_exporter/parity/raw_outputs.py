@@ -2,7 +2,8 @@
 
     uv run python -m deeplabcut_exporter.parity.raw_outputs EXPORT_FOLDER
 
-EXPORT_FOLDER is the output of `training/export.py`. The CPU EP of skellytracker runs each file.
+EXPORT_FOLDER is the output of `training/export.py`. The CPU EP of skellytracker runs each file, and each batch that
+skellytracker makes from a batch 3 file.
 """
 
 import argparse
@@ -11,6 +12,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from skellytracker.core.detectors.generic.batch_conversion import model_batch_convert
 from skellytracker.core.eps import build_session
 
 # The largest difference of one raw value, as a share of the largest value of its output. The fp16 limit finds a broken
@@ -27,18 +29,26 @@ def compare(folder: Path) -> dict[str, dict[str, float]]:
         data = (folder / name).read_bytes()
         if hashlib.sha256(data).hexdigest() != facts["sha256"]:
             raise ValueError(f"{name} is not the file of export.json")
-        names = list(record["outputs"])
-        session, _ = build_session(data, execution_provider="cpu")
-        outputs = session.run(names, {"image": reference["image"][: facts["batch"]]})
-        differences[name] = {}
-        for output_name, value in zip(names, outputs, strict=True):
-            expected = reference[output_name][: facts["batch"]]
-            if value.shape != expected.shape:
-                raise ValueError(f"{name}: {output_name} has the shape {value.shape}, not {expected.shape}")
-            difference = float(np.abs(value - expected).max() / np.abs(expected).max())
-            if not difference <= LIMITS[facts["precision"]]:
-                raise ValueError(f"{name}: {output_name} differs by {difference:.2g} of its largest value")
-            differences[name][output_name] = difference
+        models = {(name, facts["batch"]): data}
+        if facts["batch"] == 3:
+            for batch in (1, 2, 6):
+                converted = model_batch_convert(folder / name, source_batch=3, target_batch=batch)
+                models[f"{name} converted to batch {batch}", batch] = converted
+        for (label, batch), model in models.items():
+            differences[label] = differences_of(label, model, batch, reference, record["outputs"], facts["precision"])
+    return differences
+
+
+def differences_of(label: str, model: bytes, batch: int, reference, names, precision: str) -> dict[str, float]:
+    session, _ = build_session(model, execution_provider="cpu")
+    differences = {}
+    for name, value in zip(names, session.run(list(names), {"image": reference["image"][:batch]}), strict=True):
+        expected = reference[name][:batch]
+        if value.shape != expected.shape:
+            raise ValueError(f"{label}: {name} has the shape {value.shape}, not {expected.shape}")
+        differences[name] = float(np.abs(value - expected).max() / np.abs(expected).max())
+        if not differences[name] <= LIMITS[precision]:
+            raise ValueError(f"{label}: {name} differs by {differences[name]:.2g} of its largest value")
     return differences
 
 
