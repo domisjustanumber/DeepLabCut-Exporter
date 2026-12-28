@@ -1,6 +1,6 @@
 # 071F — Dependencies, environments and folders
 
-**Status:** accepted, 2026-12-27 (user: the folders; a session: the pins).
+**Status:** superseded by [KCS2](KCS2-convert-the-project-of-a-user-and-train-nothing.md), 2026-12-27.
 
 ## Decision
 

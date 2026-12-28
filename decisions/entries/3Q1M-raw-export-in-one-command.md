@@ -1,7 +1,6 @@
 # 3Q1M — Raw export in one command from the DLC project, ResNet at opset 20 and HRNet at opset 23
 
-**Status:** accepted, 2026-12-27 (user: one command, and the opset of the ResNet; a session:
-the rest, on the design of ADR-WYN4).
+**Status:** superseded by [NBH8](NBH8-conversion-from-three-project-files-to-two-onnx-files.md), 2026-12-27.
 
 ## Decision
 

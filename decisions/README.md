@@ -20,10 +20,9 @@ These entries are `accepted`.
 | # | Decision | Status |
 |---|----------|--------|
 | [0001](entries/0001-decision-log-agents-md-and-private-data.md) | Decision log and its rules; `AGENTS.md` files hold the instructions; `plans/` is local; no private data | accepted |
-| [071F](entries/071F-dependencies-environments-and-folders.md) | skellytracker at a pinned commit; a DLC environment in `training/`; one folder for each training project with scripts | accepted |
-| [3Q1M](entries/3Q1M-raw-export-in-one-command.md) | The raw export: one command from the DLC project, ResNet at opset 20 and HRNet at opset 23, fp32 and fp16, with no decode | accepted |
 | [80CM](entries/80CM-kit-version-skipped-units-and-answers.md) | Kit version 1.0.0-alpha.0, the skipped units and the kit answers | accepted |
-| [WYN4](entries/WYN4-scope-training-and-export-in-one-repository.md) | The repository trains and exports DLC models: single-animal ResNet and HRNet first, with raw heatmaps | accepted |
+| [KCS2](entries/KCS2-convert-the-project-of-a-user-and-train-nothing.md) | The repository converts the DLC project of a user, and trains nothing; the folders, the environments and the pins | accepted |
+| [NBH8](entries/NBH8-conversion-from-three-project-files-to-two-onnx-files.md) | The conversion: three files of the project in; one fp32 and one fp16 file at batch 3 out; ResNet at opset 20, HRNet at opset 23 | accepted |
 
 ### Proposed
 

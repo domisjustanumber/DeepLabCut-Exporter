@@ -1,21 +1,21 @@
-"""Export a trained single-animal DeepLabCut (DLC) project to ONNX files.
+"""Convert a trained single-animal DeepLabCut (DLC) project to ONNX files.
 
-    uv run python export.py PROJECT/config.yaml OUTPUT --model-id dlc-mouse4 --license license.yaml --shuffle 1
+    uv run python convert.py PROJECT OUTPUT
 
-It also takes a project that another tool trained, for example the GUI of DLC. OUTPUT is a new folder. It gets:
+PROJECT is the folder of the project. The conversion reads three files of it: `config.yaml`, and `pytorch_config.yaml`
+and the best checkpoint of the training run. OUTPUT is a new folder. It gets:
 
-- one fp32 and one fp16 ONNX file for each verification batch, from the normalized image to the raw heatmaps and
-  offsets. The input and the outputs of an fp16 file are float32 too;
+- one fp32 and one fp16 ONNX file, from the normalized image to the raw heatmaps and offsets. The input and the outputs
+  of the fp16 file are float32 too;
 - `export.json`: what the sidecar needs, with the field names of the sidecar spec, and the lineage of the files;
 - `raw_reference.npz`: a random input and the outputs of DLC for it, for `deeplabcut_exporter/parity/raw_outputs.py`.
-
-Run it two times. The two `export.json` files must be equal.
 """
 
 import argparse
 import hashlib
 import json
 import os
+import re
 from importlib.metadata import version
 from pathlib import Path
 
@@ -28,7 +28,13 @@ import torch
 import yaml
 from onnxconverter_common.float16 import convert_float_to_float16
 
-BATCHES = (1, 2, 3, 6)
+BATCH = 3  # skellytracker makes each other batch size from this one.
+REFERENCE_BATCH = 6
+LOCAL_LICENSE = {
+    "model": {"id": "unknown", "unknown_reason": "Converted for local use, and the user gave no license"},
+    "training_data": "unknown",
+    "training_data_unknown_reason": "Converted for local use, and the user gave no training data",
+}
 # 23 is the newest opset that the exporter of torch 2.14.1 supports (ONNX_MAX_OPSET). From opset 21, the CUDA EP runs a
 # part of each GroupNormalization of the ResNet on the CPU. At opset 20, torch writes InstanceNormalization in its place.
 OPSETS = {"ResNet": 20, "HRNet": 23}
@@ -110,12 +116,34 @@ def read_license(path: Path) -> dict:
     return block
 
 
-def input_size(training_sizes: list[list[int]], divisors: list[int], size: tuple[int, int] | None) -> list[int]:
-    """The width and height of the input: the size of the training images, rounded up to what the network accepts."""
+def find_run(root: Path, project_cfg: dict, shuffle: int | None) -> Path:
+    """The `train` folder of the one training run that has a checkpoint."""
+    name = f"{project_cfg['Task']}{project_cfg['date']}-trainset"
+    pattern = re.compile(re.escape(name) + r"\d+shuffle(\d+)")
+    runs = {}
+    for folder in sorted((root / "dlc-models-pytorch" / f"iteration-{project_cfg['iteration']}").glob("*/train")):
+        match = pattern.fullmatch(folder.parent.name)
+        if match and (folder / "pytorch_config.yaml").is_file() and any(folder.glob("snapshot*.pt")):
+            runs[folder] = int(match[1])
+    if not runs:
+        raise ValueError(f"{root} has no trained PyTorch model. TensorFlow projects are not supported")
+    found = [folder for folder, number in runs.items() if shuffle in (None, number)]
+    if len(found) != 1:
+        raise ValueError(f"Give one training run with --shuffle: {sorted(runs.values())}")
+    return found[0]
+
+
+def input_size(video_sets: dict | None, divisors: list[int], size: tuple[int, int] | None) -> list[int]:
+    """The width and height of the input: the size of the videos, rounded up to what the network accepts."""
     if size is None:
-        if len(training_sizes) != 1:
-            raise ValueError(f"The training images have these sizes: {training_sizes}. Give one with --size")
-        size = training_sizes[0]
+        sizes = set()
+        for video in (video_sets or {}).values():
+            crop = (video or {}).get("crop")
+            x1, x2, y1, y2 = map(int, crop.split(",") if isinstance(crop, str) else crop or (0, 0, 0, 0))
+            sizes.add((x2 - x1, y2 - y1))
+        if len(sizes) != 1 or min(min(sizes)) <= 0:
+            raise ValueError(f"config.yaml gives no single video size: {sorted(sizes)}. Give one with --size")
+        size = sizes.pop()
     return [-(-side // divisor) * divisor for side, divisor in zip(size, divisors, strict=True)]
 
 
@@ -168,49 +196,58 @@ def file_entry(proto: onnx.ModelProto, batch: int, precision: str) -> tuple[byte
     }
 
 
-def export(
-    config: Path, output: Path, model_id: str, license_file: Path, shuffle: int = 1, size: tuple[int, int] | None = None
+def convert(
+    project: Path,
+    output: Path,
+    model_id: str | None = None,
+    license_file: Path | None = None,
+    shuffle: int | None = None,
+    size: tuple[int, int] | None = None,
 ) -> dict:
     import deeplabcut
     from deeplabcut.pose_estimation_pytorch.apis.utils import get_model_snapshots
-    from deeplabcut.pose_estimation_pytorch.data.dlcloader import DLCLoader
+    from deeplabcut.pose_estimation_pytorch.config import PoseConfig
     from deeplabcut.pose_estimation_pytorch.models.model import PoseModel
     from deeplabcut.pose_estimation_pytorch.task import Task
 
     if output.exists():
         raise FileExistsError(f"{output} exists. Give a new folder")
-    license_block = read_license(license_file)
-    loader = DLCLoader(config, shuffle=shuffle)
-    facts = describe_model(loader.project_cfg, loader.model_cfg)
-    keypoints = list(loader.model_cfg["metadata"]["bodyparts"])
-    skeleton = [list(pair) for pair in loader.project_cfg["skeleton"] or []]
+    if not (project / "config.yaml").is_file():
+        raise FileNotFoundError(f"{project} has no config.yaml. Give the folder of a DeepLabCut project")
+    license_block = read_license(license_file) if license_file else LOCAL_LICENSE
+    project_cfg = yaml.safe_load((project / "config.yaml").read_text(encoding="utf-8-sig"))
+    model_id = model_id or re.sub(r"[^a-z0-9]+", "-", str(project_cfg["Task"]).lower()).strip("-")
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", model_id):
+        raise ValueError(f"Give a --model-id of the characters a-z, 0-9 and -, not {model_id!r}")
+    run = find_run(project, project_cfg, shuffle)
+    model_cfg = PoseConfig.from_any(run / "pytorch_config.yaml").to_dict()
+    facts = describe_model(project_cfg, model_cfg)
+    keypoints = list(model_cfg["metadata"]["bodyparts"])
+    skeleton = [list(pair) for pair in project_cfg.get("skeleton") or []]
     unknown = {name for pair in skeleton for name in pair} - set(keypoints)
     if unknown:
         raise ValueError(f"The skeleton of config.yaml names unknown body parts: {sorted(unknown)}")
-    loader.load_data("train")  # DLC finds the image sizes only when it reads the labels.
-    training_sizes = sorted([int(w), int(h)] for h, w in loader.image_resolutions())
-    width, height = input_size(training_sizes, facts["input"].pop("divisors_wh"), size)
+    width, height = input_size(project_cfg.get("video_sets"), facts["input"].pop("divisors_wh"), size)
 
     # The last snapshot of DLC is the best one, when the training found a best one.
-    checkpoint = get_model_snapshots(-1, loader.model_folder, Task(loader.model_cfg["method"]))[0].path
-    model = PoseModel.build(loader.model_cfg["model"])
+    checkpoint = get_model_snapshots(-1, run, Task(model_cfg["method"]))[0].path
+    model = PoseModel.build(model_cfg["model"])
     model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True)["model"], strict=True)
     raw = RawOutputs(model).eval()
     facts["decode"]["stride"] = model.get_stride("bodypart")
 
-    image = np.random.default_rng(0).standard_normal((max(BATCHES), 3, height, width), np.float32)
+    image = np.random.default_rng(0).standard_normal((REFERENCE_BATCH, 3, height, width), np.float32)
     with torch.inference_mode():
         values = [value.numpy() for value in raw(torch.from_numpy(image))]
     results = dict(zip(raw.names, values, strict=True))
-    opset = OPSETS[loader.model_cfg["model"]["backbone"]["type"]]
-    files = {}
-    for batch in BATCHES:
-        fp32 = to_onnx(raw, batch, width, height, opset)
-        for precision, proto in (("fp32", fp32), ("fp16", to_fp16(fp32))):
-            files[f"{model_id}-{width}x{height}_b{batch}_{precision}.onnx"] = file_entry(proto, batch, precision)
+    fp32 = to_onnx(raw, BATCH, width, height, OPSETS[model_cfg["model"]["backbone"]["type"]])
+    files = {
+        f"{model_id}-{width}x{height}_b{BATCH}_{precision}.onnx": file_entry(proto, BATCH, precision)
+        for precision, proto in (("fp32", fp32), ("fp16", to_fp16(fp32)))
+    }
     record = {
         "model_id": model_id,
-        "net_type": loader.model_cfg["net_type"],
+        "net_type": model_cfg["net_type"],
         "keypoints": keypoints,
         "skeleton": skeleton,
         "input": {"size_wh": [width, height], **facts["input"]},
@@ -220,7 +257,6 @@ def export(
         "checkpoint": {
             "name": checkpoint.name,
             "sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
-            "training_image_sizes_wh": training_sizes,
         },
         "export_tools": {"deeplabcut": deeplabcut.__version__, "torch": torch.__version__},
         "fp16_conversion": {
@@ -248,21 +284,17 @@ def parse_size(text: str) -> tuple[int, int]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", type=Path, help="config.yaml of the DLC project")
+    parser.add_argument("project", type=Path, help="the folder of the DLC project")
     parser.add_argument("output", type=Path, help="a new folder")
-    parser.add_argument("--model-id", required=True, help="for example dlc-mouse4")
+    parser.add_argument("--model-id", help="the name of the model. The default is the Task of config.yaml")
+    parser.add_argument("--shuffle", type=int, help="the number of the training run, when the project has more than one")
+    parser.add_argument("--size", type=parse_size, help="WIDTHxHEIGHT. The default is the video size of config.yaml")
     parser.add_argument(
-        "--license",
-        type=Path,
-        required=True,
-        help="YAML file with the `license` block of the sidecar. List ImageNet with `use: pretraining` "
-        "when the training started from the ImageNet weights of DLC (its default)",
+        "--license", type=Path, help="YAML file with the `license` block of the sidecar. A local model needs none"
     )
-    parser.add_argument("--shuffle", type=int, default=1, help="the number of the training set")
-    parser.add_argument("--size", type=parse_size, help="WIDTHxHEIGHT. The default is the size of the training images")
     args = parser.parse_args()
-    record = export(
-        args.config.resolve(), args.output.resolve(), args.model_id, args.license, args.shuffle, args.size
+    record = convert(
+        args.project.resolve(), args.output.resolve(), args.model_id, args.license, args.shuffle, args.size
     )
     print(f"Wrote {len(record['files'])} files to {args.output}")
 

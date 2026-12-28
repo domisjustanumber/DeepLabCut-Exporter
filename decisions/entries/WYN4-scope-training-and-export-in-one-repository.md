@@ -1,6 +1,6 @@
 # WYN4 — Scope: training and export in one repository
 
-**Status:** accepted, 2026-12-27 (user).
+**Status:** superseded by [KCS2](KCS2-convert-the-project-of-a-user-and-train-nothing.md), 2026-12-27.
 
 ## Decision
 

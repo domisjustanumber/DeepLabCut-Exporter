@@ -1,4 +1,4 @@
-"""Train a small drawn project on the CPU, with no download, and export it.
+"""Let DLC train a small drawn project on the CPU, with no download, and convert it.
 
 The comparison runs in the exporter environment, so install that one too (`uv sync --frozen` in the root folder).
 """
@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -14,13 +15,12 @@ from pathlib import Path
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
+import convert
 import cv2
-import export
 import numpy as np
 import onnx
 import pandas as pd
 import pytest
-import train
 
 ROOT = Path(__file__).parents[2]
 NAMES = ["nose", "tail"]
@@ -57,42 +57,47 @@ def make_project(folder: Path) -> Path:
         multianimalproject=False, TrainingFraction=[0.8], iteration=0, engine="pytorch",
     )  # fmt: skip
     af.write_config(root / "config.yaml", config)
-    (folder / "license.yaml").write_text(LICENSE, encoding="utf-8")
     return root / "config.yaml"
-
-
-@pytest.fixture
-def project(tmp_path):
-    return make_project(tmp_path)
 
 
 @pytest.fixture(scope="module", params=["resnet_50", "hrnet_w18"])
 def trained(request, tmp_path_factory):
+    """A folder with only the three files that the conversion reads."""
+    import deeplabcut
+    from deeplabcut.core.engine import Engine
     from deeplabcut.pose_estimation_pytorch.models.model import PoseModel
 
     config = make_project(tmp_path_factory.mktemp(request.param))
     build = PoseModel.build
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(PoseModel, "build", lambda cfg, **kw: build(cfg, **{**kw, "pretrained_backbone": False}))
-        train.train(config, request.param, 1, "cpu", 1, 4)
-    return request.param, config
+        deeplabcut.create_training_dataset(
+            config, Shuffles=[1], net_type=request.param, engine=Engine.PYTORCH, userfeedback=False
+        )
+        deeplabcut.train_network(config, shuffle=1, engine=Engine.PYTORCH, device="cpu", epochs=1, batch_size=4)
+    small = config.parents[1] / "small"
+    [model_config] = config.parent.glob("dlc-models-pytorch/*/*/train/pytorch_config.yaml")
+    checkpoint = max(model_config.parent.glob("snapshot*.pt"))
+    for file in (config, model_config, checkpoint):
+        target = small / file.relative_to(config.parent)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(file, target)
+    return request.param, small
 
 
 @pytest.fixture(scope="module")
 def exports(trained):
-    """Two exports in two processes. The size of the HRNet needs rounding."""
-    net_type, config = trained
-    folders = [config.parents[1] / "export1", config.parents[1] / "export2"]
-    command = [sys.executable, str(ROOT / "training/export.py"), str(config)]
-    options = ["--model-id", "dots", "--license", str(config.parents[1] / "license.yaml")]
-    if net_type == "hrnet_w18":
-        options += ["--size", "130x90"]
+    """Two conversions in two processes. The size of the HRNet needs rounding."""
+    net_type, project = trained
+    folders = [project.parent / "export1", project.parent / "export2"]
+    options = ["--size", "130x90"] if net_type == "hrnet_w18" else []
+    command = [sys.executable, str(ROOT / "converter/convert.py"), str(project)]
     runs = [subprocess.Popen([*command, str(folder), *options]) for folder in folders]
     assert [run.wait() for run in runs] == [0, 0]
     return net_type, folders
 
 
-def test_two_exports_are_equal(exports):
+def test_two_conversions_are_equal(exports):
     first, second = (json.loads((folder / "export.json").read_text(encoding="utf-8")) for folder in exports[1])
     assert first == second
 
@@ -104,6 +109,7 @@ def test_the_record_describes_the_model(exports):
     width, height, stride = {"resnet_50": (128, 96, 8), "hrnet_w18": (160, 96, 2)}[net_type]
     cells = [height // stride + 1, width // stride + 1]
     assert record["net_type"] == net_type
+    assert record["model_id"] == "dots"
     assert record["keypoints"] == NAMES
     assert record["skeleton"] == [NAMES]
     assert record["input"] == {"size_wh": [width, height], "color_order": "rgb", "normalization": "imagenet"}
@@ -112,10 +118,9 @@ def test_the_record_describes_the_model(exports):
         "method": "heatmap", "score_activation": "none", "cell_offset": 0.5,
         "refinement": "offsets", "offset_scale": 7.2801, "stride": stride,
     }  # fmt: skip
-    assert record["license"]["model"] == {"id": "CC0-1.0"}
-    assert record["checkpoint"]["training_image_sizes_wh"] == [[WIDTH, HEIGHT]]
+    assert record["license"] == convert.LOCAL_LICENSE
     files = [(entry["batch"], entry["precision"]) for entry in record["files"].values()]
-    assert files == [(batch, precision) for batch in (1, 2, 3, 6) for precision in ("fp32", "fp16")]
+    assert files == [(3, "fp32"), (3, "fp16")]
 
 
 def test_the_resnet_has_no_group_normalization(exports):
@@ -155,17 +160,17 @@ def test_skellytracker_gives_the_raw_outputs_of_dlc(exports):
 
 
 def test_a_model_that_the_sidecar_cannot_describe_is_refused(trained):
-    from deeplabcut.pose_estimation_pytorch.data.dlcloader import DLCLoader
+    from deeplabcut.pose_estimation_pytorch.config import PoseConfig
 
-    loader = DLCLoader(trained[1], shuffle=1)
-    project_cfg, model_cfg = dict(loader.project_cfg), loader.model_cfg.to_dict()
-    export.describe_model(project_cfg, model_cfg)
+    [model_config] = trained[1].glob("dlc-models-pytorch/*/*/train/pytorch_config.yaml")
+    project_cfg, model_cfg = {"multianimalproject": False}, PoseConfig.from_any(model_config).to_dict()
+    convert.describe_model(project_cfg, model_cfg)
 
     def refuses(match, change):
         project, model = copy.deepcopy(project_cfg), copy.deepcopy(model_cfg)
         change(project, model)
         with pytest.raises(ValueError, match=match):
-            export.describe_model(project, model)
+            convert.describe_model(project, model)
 
     inference = lambda model: model["data"]["inference"]  # noqa: E731
     predictor = lambda model: model["model"]["heads"]["bodypart"]["predictor"]  # noqa: E731
@@ -178,44 +183,43 @@ def test_a_model_that_the_sidecar_cannot_describe_is_refused(trained):
     refuses("no limit", lambda p, m: predictor(m).update(apply_sigmoid=False, clip_scores=False))
 
 
-def test_a_refused_export_leaves_no_folder(trained, tmp_path):
+def test_a_refused_conversion_leaves_no_folder(trained, tmp_path):
     license_file = tmp_path / "license.yaml"
     license_file.write_text(LICENSE.replace("drawn dots", "2026-12-27"), encoding="utf-8")
     with pytest.raises(ValueError, match="quotes around each date"):
-        export.export(trained[1], tmp_path / "out", "dots", license_file)
+        convert.convert(trained[1], tmp_path / "out", license_file=license_file)
     assert not (tmp_path / "out").exists()
 
 
-def test_each_network_trains_on_the_same_images(project, monkeypatch):
-    import deeplabcut
-    from deeplabcut.pose_estimation_pytorch.data.dlcloader import DLCLoader
-
-    monkeypatch.setattr(deeplabcut, "train_network", lambda *args, **kwargs: None)
-    train.train(project, "resnet_50", 1, "cpu", 1, 4)
-    train.train(project, "hrnet_w18", 2, "cpu", 1, 4)
-    first, second = ({k: sorted(map(int, v)) for k, v in DLCLoader(project, shuffle=n).split.items()} for n in (1, 2))
-    assert first == second
-    assert len(first["test"]) == 2
+def test_a_folder_that_is_no_project_is_refused(tmp_path):
+    with pytest.raises(FileNotFoundError, match="no config.yaml"):
+        convert.convert(tmp_path, tmp_path / "out")
 
 
-@pytest.mark.parametrize(
-    "used",
-    [
-        "dlc-models-pytorch/iteration-0/dotsJan1-trainset80shuffle1",
-        "dlc-models/iteration-0/dotsJan1-trainset80shuffle1",
-        "training-datasets/iteration-0/UnaugmentedDataSet_dotsJan1/Documentation_data-dots_80shuffle1.pickle",
-    ],
-)
-def test_a_used_shuffle_is_refused(project, used):
-    (project.parent / used).mkdir(parents=True)
-    with pytest.raises(FileExistsError, match="Shuffle 1"):
-        train.train(project, "resnet_50", 1, "cpu", 1, 4)
+def test_the_training_run_is_the_only_one_with_a_checkpoint(tmp_path):
+    project_cfg = {"Task": "dots", "date": "Jan1", "iteration": 0}
+    with pytest.raises(ValueError, match="no trained PyTorch model"):
+        convert.find_run(tmp_path, project_cfg, None)
+    runs = {}
+    for number in (1, 2, 3):
+        runs[number] = tmp_path / f"dlc-models-pytorch/iteration-0/dotsJan1-trainset80shuffle{number}/train"
+        runs[number].mkdir(parents=True)
+        (runs[number] / "pytorch_config.yaml").touch()
+    (runs[2] / "snapshot-best-100.pt").touch()
+    assert convert.find_run(tmp_path, project_cfg, None) == runs[2]
+    (runs[3] / "snapshot-050.pt").touch()
+    with pytest.raises(ValueError, match=r"--shuffle: \[2, 3\]"):
+        convert.find_run(tmp_path, project_cfg, None)
+    assert convert.find_run(tmp_path, project_cfg, 3) == runs[3]
 
 
-def test_a_refused_network_leaves_the_shuffle_free(project):
-    with pytest.raises(ValueError, match="rtmpose_s is not supported"):
-        train.train(project, "rtmpose_s", 1, "cpu", 1, 4)
-    assert not (project.parent / "training-datasets").exists()
+def test_the_input_size_is_the_one_video_size_or_the_given_one():
+    videos = {"a.mp4": {"crop": "0, 640, 0, 480"}, "b.mp4": {"crop": [10, 650, 20, 500]}}
+    assert convert.input_size(videos, [1, 1], None) == [640, 480]
+    assert convert.input_size(videos, [32, 32], (130, 90)) == [160, 96]
+    for bad in (None, {"a.mp4": None}, {**videos, "c.mp4": {"crop": "0, 800, 0, 600"}}):
+        with pytest.raises(ValueError, match="--size"):
+            convert.input_size(bad, [1, 1], None)
 
 
 @pytest.mark.parametrize(
@@ -227,8 +231,8 @@ def test_a_refused_network_leaves_the_shuffle_free(project):
         "license: {model: {id: MIT}, training_data: []}",
     ],
 )
-def test_missing_license_is_refused(tmp_path, text):
+def test_an_incomplete_license_is_refused(tmp_path, text):
     path = tmp_path / "license.yaml"
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match="license"):
-        export.read_license(path)
+        convert.read_license(path)

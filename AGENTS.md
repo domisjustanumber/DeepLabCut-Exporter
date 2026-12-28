@@ -13,8 +13,9 @@ The STE rule does not apply to an imported skill. Its text stays as its source w
 
 ## 1. Purpose
 
-This repository does two jobs. It trains models of the upstream library DeepLabCut (DLC). It also exports a
-trained DLC model as ONNX files, with a sidecar, a landmark schema and a pipeline file for skellytracker.
+This repository converts a trained project of the upstream library DeepLabCut (DLC) to ONNX files for
+skellytracker. The user brings the project. FreeMoCap runs the converter on the computer of the user
+([ADR-KCS2](decisions/entries/KCS2-convert-the-project-of-a-user-and-train-nothing.md)).
 skellytracker and FreeMoCap run the result with no DLC installation.
 
 | Path | Role |
@@ -27,9 +28,9 @@ skellytracker and FreeMoCap run the result with no DLC installation.
 | `plans/` | A local working folder. Git ignores it. |
 | `CITATIONS.md`, `references.bib` | The form of a citation, and the sources of a published or decided thing ([section 5](#5-decision-log)) |
 | `research/` | The research notes and their sources. A module: its `AGENTS.md` holds the rules of a note. Its log is in `research/decisions/`. |
-| `training/` | The DLC environment. Training and the raw export use it. `projects/<name>/` holds the scripts of one training project. |
-| `deeplabcut_exporter/` | The Python package of the exporter |
-| `tests/` | The tests of the exporter |
+| `converter/` | The converter, its environment with DLC, and its tests |
+| `deeplabcut_exporter/` | The checks that need skellytracker. It never imports DLC. |
+| `tests/` | The tests of the checks |
 
 ## 2. Skills
 
@@ -85,9 +86,8 @@ A blocked request fails the test.
 
 ## 4. Project Rules
 
-- This repo exports ONNX files and writes their sidecars for skellytracker. Follow the exporter
-  guide `exporter-guide/README.md` of https://github.com/domisjustanumber/skellyspecs. Do its phases in
-  order. Do not start a phase before the gate of the earlier phase passes.
+- This repo converts the model of a user. It publishes no model. So the phases of the exporter guide of
+  https://github.com/domisjustanumber/skellyspecs do not apply. The file formats of `skellyspecs` do.
 - Record your progress in `plans/progress.md`. Read it at the start of each session.
 - The exporter environment runs Python 3.13.18. An export environment with an older Python is
   only a container that the decision log records. Pin each dependency with `==`.
@@ -104,8 +104,6 @@ A blocked request fails the test.
 - The user decides each graph change of the graph review.
 - Never put an image or an ONNX file in git or in a PR.
 - Do not read the code of another branch of this repo or of another exporter. Work on `v2`.
-- This branch keeps the training code of `main`. The exporter does not use the old `dlc_inference/`
-  ([ADR-WYN4](decisions/entries/WYN4-scope-training-and-export-in-one-repository.md)).
 - Keep images, videos, checkpoints and DLC projects outside git.
 Change only the code that your task needs.
 

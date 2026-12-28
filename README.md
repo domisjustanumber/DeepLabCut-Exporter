@@ -1,41 +1,42 @@
 # DeepLabCut Exporter
 
-Trains [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) models, and exports a trained model
-for [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the exported
-model with no DLC installation.
+Converts a trained [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) project to ONNX files for
+[skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the converted model with no
+DLC installation.
 
-**Status: in work.** The training command and the raw ONNX export (fp32 and fp16) work. The
-sidecar and the comparison on real images are not written yet.
+**Status: in work.** The conversion to fp32 and fp16 works. skellytracker cannot decode the heatmaps yet, and
+the import in FreeMoCap is not written yet.
 
-| Folder | Purpose |
+## What it converts
+
+You need a project that you trained with DLC 3 (PyTorch), with one animal and a ResNet or an HRNet. TensorFlow and
+multi-animal projects do not work. The converter reads only three files of the project folder:
+
+| File | What it holds |
 |---|---|
-| [`training/`](training/README.md) | The DLC environment, the training command, the raw export, and the scripts of each training project |
-| [`training/projects/openfield-mouse/`](training/projects/openfield-mouse/) | The public example of DLC: a mouse with 4 points |
-| [`training/projects/benchy/`](training/projects/benchy/README.md) | An experiment that tracks a 3D-printed boat |
-| `deeplabcut_exporter/` | The part of the exporter that needs no DLC |
-| [`decisions/`](decisions/README.md) | Why the repository is as it is |
-| [`research/`](research/README.md) | Notes on DLC and on inference without DLC |
+| `config.yaml` | The names of the points, their connections and the video size |
+| `dlc-models-pytorch/.../train/pytorch_config.yaml` | The network and the preprocessing |
+| `dlc-models-pytorch/.../train/snapshot-....pt` | The trained weights |
 
-## Setup
+## Use
 
-The repository has two [uv](https://docs.astral.sh/uv/) environments, both with Python 3.13.18:
+Install [uv](https://docs.astral.sh/uv/). Then run the converter. The first run installs DLC and PyTorch (1.4 GB). It
+needs no GPU.
 
 ```sh
-uv sync --frozen                      # the exporter
-cd training && uv sync --frozen       # DLC, with PyTorch for CUDA 12.6
+cd converter && uv run --frozen python convert.py PROJECT OUTPUT
 ```
 
-## Export
-
-Train a model first ([`training/`](training/README.md)). Then export it and check the result:
+[`converter/`](converter/README.md) gives the options. To run the ONNX files with skellytracker and compare them with DLC:
 
 ```sh
-cd training && uv run python export.py PROJECT/config.yaml OUTPUT --model-id dlc-mouse4 --license license.yaml
-cd .. && uv run python -m deeplabcut_exporter.parity.raw_outputs OUTPUT
+uv run --frozen python -m deeplabcut_exporter.parity.raw_outputs OUTPUT
 ```
 
-The first command writes the ONNX files. The second one runs them with skellytracker and compares the
-raw outputs with those of DLC.
+## More
+
+[`decisions/`](decisions/README.md) tells why the repository is as it is. [`research/`](research/README.md) has notes on
+DLC and on inference without DLC.
 
 ## License
 

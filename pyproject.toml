@@ -1,7 +1,7 @@
 [project]
 name = "deeplabcut-exporter"
 version = "0.1.0"
-description = "Trains DeepLabCut models and exports them to ONNX files and sidecars for skellytracker"
+description = "Checks the ONNX files of a converted DeepLabCut project with skellytracker"
 requires-python = "==3.13.18"
 # Each package that skellytracker also uses has its version in the uv.lock of the pinned commit.
 # skellytracker brings ONNX Runtime. Do not add an onnxruntime package.
