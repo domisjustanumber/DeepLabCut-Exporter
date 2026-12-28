@@ -4,8 +4,8 @@ Trains [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) models, and 
 for [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the exported
 model with no DLC installation.
 
-**Status: in work.** The training command and the raw ONNX export work. The sidecar, the fp16
-files and the comparison on real images are not written yet.
+**Status: in work.** The training command and the raw ONNX export (fp32 and fp16) work. The
+sidecar and the comparison on real images are not written yet.
 
 | Folder | Purpose |
 |---|---|

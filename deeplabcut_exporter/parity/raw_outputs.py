@@ -13,7 +13,9 @@ from pathlib import Path
 import numpy as np
 from skellytracker.core.eps import build_session
 
-LIMIT = 1e-3  # The largest difference of one raw value, as a share of the largest value of its output.
+# The largest difference of one raw value, as a share of the largest value of its output. The fp16 limit finds a broken
+# conversion only: the CPU EP calculates parts of an fp16 file in float32. The check on a GPU gives the verdict.
+LIMITS = {"fp32": 1e-3, "fp16": 5e-2}
 
 
 def compare(folder: Path) -> dict[str, dict[str, float]]:
@@ -34,7 +36,7 @@ def compare(folder: Path) -> dict[str, dict[str, float]]:
             if value.shape != expected.shape:
                 raise ValueError(f"{name}: {output_name} has the shape {value.shape}, not {expected.shape}")
             difference = float(np.abs(value - expected).max() / np.abs(expected).max())
-            if not difference <= LIMIT:
+            if not difference <= LIMITS[facts["precision"]]:
                 raise ValueError(f"{name}: {output_name} differs by {difference:.2g} of its largest value")
             differences[name][output_name] = difference
     return differences

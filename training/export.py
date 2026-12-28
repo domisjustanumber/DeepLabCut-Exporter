@@ -4,7 +4,8 @@
 
 It also takes a project that another tool trained, for example the GUI of DLC. OUTPUT is a new folder. It gets:
 
-- one fp32 ONNX file for each verification batch, from the normalized image to the raw heatmaps and offsets;
+- one fp32 and one fp16 ONNX file for each verification batch, from the normalized image to the raw heatmaps and
+  offsets. The input and the outputs of an fp16 file are float32 too;
 - `export.json`: what the sidecar needs, with the field names of the sidecar spec, and the lineage of the files;
 - `raw_reference.npz`: a random input and the outputs of DLC for it, for `deeplabcut_exporter/parity/raw_outputs.py`.
 
@@ -15,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+from importlib.metadata import version
 from pathlib import Path
 
 os.environ.setdefault("DLClight", "True")
@@ -24,9 +26,11 @@ import numpy as np
 import onnx
 import torch
 import yaml
+from onnxconverter_common.float16 import convert_float_to_float16
 
 BATCHES = (1, 2, 3, 6)
 OPSET = 23  # The newest opset that the exporter of torch 2.14.1 supports (ONNX_MAX_OPSET).
+FP16_SETTINGS = {"keep_io_types": True}
 SUPPORTED_BACKBONES = ("ResNet", "HRNet")
 
 
@@ -124,7 +128,7 @@ def remove_debug_text(proto: onnx.ModelProto) -> None:
         item.ClearField("doc_string")
 
 
-def to_onnx(raw: RawOutputs, batch: int, width: int, height: int) -> tuple[bytes, dict]:
+def to_onnx(raw: RawOutputs, batch: int, width: int, height: int) -> onnx.ModelProto:
     proto = torch.onnx.export(
         raw,
         (torch.zeros(batch, 3, height, width),),
@@ -135,11 +139,23 @@ def to_onnx(raw: RawOutputs, batch: int, width: int, height: int) -> tuple[bytes
         verbose=False,
     ).model_proto
     remove_debug_text(proto)
+    return proto
+
+
+def to_fp16(fp32: onnx.ModelProto) -> onnx.ModelProto:
+    copy = onnx.ModelProto()
+    copy.CopyFrom(fp32)  # The converter changes the model that it gets.
+    proto = convert_float_to_float16(copy, **FP16_SETTINGS)
+    proto.graph.ClearField("value_info")  # Its shape vectors make the batch conversion of skellytracker fail.
+    return proto
+
+
+def file_entry(proto: onnx.ModelProto, batch: int, precision: str) -> tuple[bytes, dict]:
     onnx.checker.check_model(proto, full_check=True)
     data = proto.SerializeToString(deterministic=True)
     return data, {
         "batch": batch,
-        "precision": "fp32",
+        "precision": precision,
         "opset": proto.opset_import[0].version,
         "ir_version": proto.ir_version,
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -182,7 +198,11 @@ def export(
     with torch.inference_mode():
         values = [value.numpy() for value in raw(torch.from_numpy(image))]
     results = dict(zip(raw.names, values, strict=True))
-    files = {f"{model_id}-{width}x{height}_b{b}_fp32.onnx": to_onnx(raw, b, width, height) for b in BATCHES}
+    files = {}
+    for batch in BATCHES:
+        fp32 = to_onnx(raw, batch, width, height)
+        for precision, proto in (("fp32", fp32), ("fp16", to_fp16(fp32))):
+            files[f"{model_id}-{width}x{height}_b{batch}_{precision}.onnx"] = file_entry(proto, batch, precision)
     record = {
         "model_id": model_id,
         "net_type": loader.model_cfg["net_type"],
@@ -198,6 +218,12 @@ def export(
             "training_image_sizes_wh": training_sizes,
         },
         "export_tools": {"deeplabcut": deeplabcut.__version__, "torch": torch.__version__},
+        "fp16_conversion": {
+            "tool": "onnxconverter-common",
+            "version": version("onnxconverter-common"),
+            "settings": FP16_SETTINGS,
+            "after": ["remove graph.value_info"],
+        },
         "files": {name: entry for name, (_, entry) in files.items()},
     }
 

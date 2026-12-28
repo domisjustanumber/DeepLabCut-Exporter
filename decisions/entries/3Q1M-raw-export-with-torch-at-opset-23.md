@@ -14,12 +14,15 @@
 4. **Notes of torch.** The export removes `metadata_props` and `doc_string`. This is no graph change.
 5. **Input size.** The size of the training images, rounded up to the multiple that the padding of the DLC
    configuration gives. For HRNet, it is 32. With training images of more than one size, the user gives one.
-6. **Record.** `export.json` holds the lineage, and the input and the decode with the field names of the
+6. **fp16.** Each fp32 file has an fp16 file. onnxconverter-common 1.16.0 makes it with
+   `convert_float_to_float16(keep_io_types=True)`, and the export then removes `value_info`. The input and the
+   outputs stay float32.
+7. **Record.** `export.json` holds the lineage, and the input and the decode with the field names of the
    sidecar spec. The export refuses a DLC configuration that it cannot describe: a transform of the image
    at inference other than the padding to a multiple and the ImageNet normalization, or scores with no limit.
-7. **Check.** The DLC environment writes a random input and the outputs of DLC for it. The exporter
+8. **Check.** The DLC environment writes a random input and the outputs of DLC for it. The exporter
    environment runs each file with skellytracker and compares. The limit is 0.001 of the largest value of
-   the output.
+   the output. For an fp16 file, it is 0.05: this finds a broken conversion only.
 
 ## Reason
 
@@ -30,9 +33,11 @@
   adds a step and a file format, and copies the checkpoint. The cost: a model cannot be passed on without its
   project.
 - A wrong record gives wrong points with no error, because the comparison starts after the preprocessing.
+- DLC has no fp16 export of its own. The other exporters use the same converter with the same settings. The
+  shape vectors in its `value_info` make the batch conversion of skellytracker fail.
 - A random input shows a fault of the export. It does not replace the parity run on real images.
 
 ## Consequences
 
-- The fp16 files are not made yet. They need a trained model: random weights cannot show an overflow.
-- The graph review waits for the first trained model.
+- Test the fp16 files of each new model for an overflow, and on the GPU, before a hand-over. The export does
+  not do this.

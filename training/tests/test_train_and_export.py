@@ -114,7 +114,18 @@ def test_the_record_describes_the_model(exports):
     }  # fmt: skip
     assert record["license"]["model"] == {"id": "CC0-1.0"}
     assert record["checkpoint"]["training_image_sizes_wh"] == [[WIDTH, HEIGHT]]
-    assert [entry["batch"] for entry in record["files"].values()] == [1, 2, 3, 6]
+    files = [(entry["batch"], entry["precision"]) for entry in record["files"].values()]
+    assert files == [(batch, precision) for batch in (1, 2, 3, 6) for precision in ("fp32", "fp16")]
+
+
+def test_an_fp16_file_calculates_in_float16_and_keeps_float32_inputs_and_outputs(exports):
+    folder = exports[1][0]
+    fp32, fp16 = (onnx.load(folder / next(p.name for p in folder.glob(f"*_b3_{name}.onnx"))) for name in ("fp32", "fp16"))
+    assert {t.data_type for t in fp16.graph.initializer if t.data_type != onnx.TensorProto.INT64} == {onnx.TensorProto.FLOAT16}
+    for value in (*fp16.graph.input, *fp16.graph.output):
+        assert value.type.tensor_type.elem_type == onnx.TensorProto.FLOAT
+    assert [v.name for v in fp16.graph.output] == [v.name for v in fp32.graph.output]
+    assert not fp16.graph.value_info
 
 
 def test_the_files_hold_no_notes_of_torch(exports):

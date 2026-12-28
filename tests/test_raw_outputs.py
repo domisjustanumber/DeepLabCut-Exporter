@@ -24,7 +24,7 @@ def folder(tmp_path):
     (tmp_path / "double.onnx").write_bytes(data)
     record = {
         "outputs": {"heatmap": [3, 4, 5]},
-        "files": {"double.onnx": {"batch": 2, "sha256": hashlib.sha256(data).hexdigest()}},
+        "files": {"double.onnx": {"batch": 2, "precision": "fp32", "sha256": hashlib.sha256(data).hexdigest()}},
     }
     (tmp_path / "export.json").write_text(json.dumps(record), encoding="utf-8")
     image = np.random.default_rng(0).standard_normal((6, 3, 4, 5), np.float32)
