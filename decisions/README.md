@@ -21,8 +21,8 @@ These entries are `accepted`.
 |---|----------|--------|
 | [0001](entries/0001-decision-log-agents-md-and-private-data.md) | Decision log and its rules; `AGENTS.md` files hold the instructions; `plans/` is local; no private data | accepted |
 | [80CM](entries/80CM-kit-version-skipped-units-and-answers.md) | Kit version 1.0.0-alpha.0, the skipped units and the kit answers | accepted |
-| [KCS2](entries/KCS2-convert-the-project-of-a-user-and-train-nothing.md) | The repository converts the DLC project of a user, and trains nothing; the folders, the environments and the pins | accepted |
 | [NBH8](entries/NBH8-conversion-from-three-project-files-to-two-onnx-files.md) | The conversion: three files of the project in; one fp32 and one fp16 file at batch 3 out; ResNet at opset 20, HRNet at opset 23 | accepted |
+| [RG8Q](entries/RG8Q-the-users-example-project-and-the-pins-of-the-import.md) | The repository converts the DLC project of a user, trains nothing and publishes no example; the folders, the environments and the pins | accepted |
 
 ### Proposed
 

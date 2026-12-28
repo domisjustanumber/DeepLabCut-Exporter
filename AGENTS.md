@@ -15,7 +15,7 @@ The STE rule does not apply to an imported skill. Its text stays as its source w
 
 This repository converts a trained project of the upstream library DeepLabCut (DLC) to ONNX files for
 skellytracker. The user brings the project. FreeMoCap runs the converter on the computer of the user
-([ADR-KCS2](decisions/entries/KCS2-convert-the-project-of-a-user-and-train-nothing.md)).
+([ADR-RG8Q](decisions/entries/RG8Q-the-users-example-project-and-the-pins-of-the-import.md)).
 skellytracker and FreeMoCap run the result with no DLC installation.
 
 | Path | Role |
@@ -146,7 +146,7 @@ expected results needs the agreement of the user.
 ## Sidecars
 
 Source: `exporter-guide/sidecars/README.md` of
-https://github.com/domisjustanumber/skellyspecs/tree/1afdfa1ec4c22b30463aa90953e4821aa6da359e
+https://github.com/domisjustanumber/skellyspecs/tree/4692c8be4a46ff4c6efc6e8456c4a2ce3f53e16c
 Do not change this section here. Copy it again when the source changes.
 
 - Each path below starts at the root of that repository. Read the files on GitHub at one commit, as

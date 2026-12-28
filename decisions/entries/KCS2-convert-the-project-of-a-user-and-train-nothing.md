@@ -1,6 +1,6 @@
 # KCS2 — Scope: convert the DeepLabCut project of a user, and train nothing
 
-**Status:** accepted, 2026-12-27 (user: the scope, the example and the licence; a session: the pins).
+**Status:** superseded by [RG8Q](RG8Q-the-users-example-project-and-the-pins-of-the-import.md), 2026-12-28.
 
 This entry supersedes [WYN4](WYN4-scope-training-and-export-in-one-repository.md) and
 [071F](071F-dependencies-environments-and-folders.md).

@@ -3,7 +3,7 @@
 `main` holds a copy of `tools/dlc_training/` and `tools/dlc_inference/` of
 [freemocap/skellytracker](https://github.com/freemocap/skellytracker), branch `development`, commit `d683dda4`
 (2026-12-01). This branch uses neither of them
-([ADR-KCS2](decisions/entries/KCS2-convert-the-project-of-a-user-and-train-nothing.md)).
+([ADR-RG8Q](decisions/entries/RG8Q-the-users-example-project-and-the-pins-of-the-import.md)).
 
 These files are copies from that commit:
 

@@ -13,4 +13,5 @@ the reason for a decision. The [index](README.md) has the Active and Proposed en
 |---|----------|--------|
 | [071F](entries/071F-dependencies-environments-and-folders.md) | skellytracker at a pinned commit; a DLC environment in `training/`; one folder for each training project with scripts | superseded by KCS2 |
 | [3Q1M](entries/3Q1M-raw-export-in-one-command.md) | The raw export: one command from the DLC project, ResNet at opset 20 and HRNet at opset 23, fp32 and fp16, with no decode | superseded by NBH8 |
+| [KCS2](entries/KCS2-convert-the-project-of-a-user-and-train-nothing.md) | The repository converts the DLC project of a user, and trains nothing; the folders, the environments and the pins | superseded by RG8Q |
 | [WYN4](entries/WYN4-scope-training-and-export-in-one-repository.md) | The repository trains and exports DLC models: single-animal ResNet and HRNet first, with raw heatmaps | superseded by KCS2 |

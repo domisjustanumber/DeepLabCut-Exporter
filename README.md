@@ -4,8 +4,9 @@ Converts a trained [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) 
 [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the converted model with no
 DLC installation.
 
-**Status: in work.** The conversion to fp32 and fp16 works. skellytracker cannot decode the heatmaps yet, and
-the import in FreeMoCap is not written yet.
+**Status: in work.** The conversion works. The import in FreeMoCap is on the branches `dom/deeplabcut` of skellytracker and
+FreeMoCap, and in no release yet. There, the window "Tracking downloads" has the button "Import DeepLabCut project…", and
+FreeMoCap gets the converter itself.
 
 ## What it converts
 
@@ -18,7 +19,14 @@ multi-animal projects do not work. The converter reads only three files of the p
 | `dlc-models-pytorch/.../train/pytorch_config.yaml` | The network and the preprocessing |
 | `dlc-models-pytorch/.../train/snapshot-....pt` | The trained weights |
 
-## Use
+## Try it with a public project
+
+DLC has a public project of a mouse in a box:
+[`openfield-Pranav-2018-10-30`](https://github.com/DeepLabCut/DeepLabCut/tree/main/examples/openfield-Pranav-2018-10-30). It
+has labelled images and no trained network. Get the folder, train it in DLC with the PyTorch engine and a ResNet or an
+HRNet, and then import the folder.
+
+## Use without FreeMoCap
 
 Install [uv](https://docs.astral.sh/uv/). Then run the converter. The first run installs DLC and PyTorch (1.4 GB). It
 needs no GPU.
