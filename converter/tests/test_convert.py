@@ -3,17 +3,14 @@
 The comparison runs in the exporter environment, so install that one too (`uv sync --frozen` in the root folder).
 """
 
+import argparse
 import copy
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-
-os.environ["CUDA_VISIBLE_DEVICES"] = ""
-sys.path.insert(0, str(Path(__file__).parents[1]))
 
 import convert
 import cv2
@@ -21,15 +18,11 @@ import numpy as np
 import onnx
 import pandas as pd
 import pytest
+from project import ProjectError, choose_run, read_project, video_sizes
 
 ROOT = Path(__file__).parents[2]
 NAMES = ["nose", "tail"]
 WIDTH, HEIGHT = 128, 96
-LICENSE = """license:
-  model: {id: CC0-1.0}
-  training_data:
-    - {name: drawn dots, use: training, license: {id: CC0-1.0}}
-"""
 
 
 def make_project(folder: Path) -> Path:
@@ -52,7 +45,7 @@ def make_project(folder: Path) -> Path:
     )
     config, _ = af.create_config_template()
     config.update(
-        Task="dots", scorer="me", date="Jan1", project_path=str(root), bodyparts=NAMES, skeleton=[NAMES],
+        Task="dots", scorer="me", date="Jan1", project_path=str(root), bodyparts=NAMES, skeleton=[NAMES, ["objectA", "bodypart3"]],
         video_sets={str(root / "videos" / "clip.mp4"): {"crop": f"0, {WIDTH}, 0, {HEIGHT}"}},
         multianimalproject=False, TrainingFraction=[0.8], iteration=0, engine="pytorch",
     )  # fmt: skip
@@ -118,7 +111,6 @@ def test_the_record_describes_the_model(exports):
         "method": "heatmap", "score_activation": "none", "cell_offset": 0.5,
         "refinement": "offsets", "offset_scale": 7.2801, "stride": stride,
     }  # fmt: skip
-    assert record["license"] == convert.LOCAL_LICENSE
     files = [(entry["batch"], entry["precision"]) for entry in record["files"].values()]
     assert files == [(3, "fp32"), (3, "fp16")]
 
@@ -155,84 +147,122 @@ def test_the_files_hold_no_notes_of_torch(exports):
 
 
 def test_skellytracker_gives_the_raw_outputs_of_dlc(exports):
-    command = ["uv", "run", "--project", str(ROOT), "python", "-m", "deeplabcut_exporter.parity.raw_outputs"]
+    command = ["uv", "run", "--project", str(ROOT), "python", "-m", "deeplabcut_exporter.raw_outputs"]
     subprocess.run([*command, str(exports[1][0])], cwd=ROOT, check=True)
+
+
+def set_field(model_cfg, path, value):
+    *parents, last = path.split(".")
+    for name in parents:
+        model_cfg = model_cfg[name]
+    model_cfg[last] = value
 
 
 def test_a_model_that_the_sidecar_cannot_describe_is_refused(trained):
     from deeplabcut.pose_estimation_pytorch.config import PoseConfig
 
-    [model_config] = trained[1].glob("dlc-models-pytorch/*/*/train/pytorch_config.yaml")
-    project_cfg, model_cfg = {"multianimalproject": False}, PoseConfig.from_any(model_config).to_dict()
-    convert.describe_model(project_cfg, model_cfg)
-
-    def refuses(match, change):
-        project, model = copy.deepcopy(project_cfg), copy.deepcopy(model_cfg)
-        change(project, model)
-        with pytest.raises(ValueError, match=match):
-            convert.describe_model(project, model)
-
-    inference = lambda model: model["data"]["inference"]  # noqa: E731
-    predictor = lambda model: model["model"]["heads"]["bodypart"]["predictor"]  # noqa: E731
-    refuses("Multi-animal", lambda p, m: p.update(multianimalproject=True))
-    refuses("backbone CSPNeXt", lambda p, m: m["model"]["backbone"].update(type="CSPNeXt"))
-    refuses("resize", lambda p, m: inference(m).update(resize={"height": 64, "width": 64}))
-    refuses("scale_to_unit_range", lambda p, m: inference(m).update(scale_to_unit_range=True))
-    refuses("min_width", lambda p, m: inference(m).update(auto_padding={"min_width": 640}))
-    refuses("normalize_images", lambda p, m: inference(m).update(normalize_images=False))
-    refuses("no limit", lambda p, m: predictor(m).update(apply_sigmoid=False, clip_scores=False))
+    project = read_project(trained[1])
+    model_cfg = PoseConfig.from_any(project.runs[project.run] / "pytorch_config.yaml").to_dict()
+    convert.check_supported(model_cfg)
+    for match, path, value in (
+        ("backbone CSPNeXt", "model.backbone.type", "CSPNeXt"),
+        ("resize", "data.inference.resize", {"height": 64, "width": 64}),
+        ("scale_to_unit_range", "data.inference.scale_to_unit_range", True),
+        ("min_width", "data.inference.auto_padding", {"min_width": 640}),
+        ("normalize_images", "data.inference.normalize_images", False),
+        ("memory replay", "train_settings.weight_init", {"memory_replay": True}),
+    ):
+        changed = copy.deepcopy(model_cfg)
+        set_field(changed, path, value)
+        with pytest.raises(ProjectError, match=match):
+            convert.check_supported(changed)
 
 
-def test_a_refused_conversion_leaves_no_folder(trained, tmp_path):
-    license_file = tmp_path / "license.yaml"
-    license_file.write_text(LICENSE.replace("drawn dots", "2026-12-27"), encoding="utf-8")
-    with pytest.raises(ValueError, match="quotes around each date"):
-        convert.convert(trained[1], tmp_path / "out", license_file=license_file)
+def test_scores_with_no_limit_are_refused():
+    assert convert.decode_block(convert.HeatmapPredictor(), 8)["score_activation"] == "sigmoid"
+    with pytest.raises(ProjectError, match="no limit"):
+        convert.decode_block(convert.HeatmapPredictor(apply_sigmoid=False), 8)
+
+
+def test_a_refusal_is_one_line_and_leaves_no_folder(tmp_path):
+    command = [sys.executable, str(ROOT / "converter/convert.py"), str(tmp_path), str(tmp_path / "out")]
+    run = subprocess.run(command, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert run.stderr.splitlines()[-1].startswith("error: ") and "no config.yaml" in run.stderr
+    assert "Traceback" not in run.stderr
     assert not (tmp_path / "out").exists()
 
 
-def test_a_folder_that_is_no_project_is_refused(tmp_path):
-    with pytest.raises(FileNotFoundError, match="no config.yaml"):
-        convert.convert(tmp_path, tmp_path / "out")
+CONFIG = "{Task: dots, date: Jan1, iteration: 0}"
 
 
-def test_the_training_run_is_the_only_one_with_a_checkpoint(tmp_path):
-    project_cfg = {"Task": "dots", "date": "Jan1", "iteration": 0}
-    with pytest.raises(ValueError, match="no trained PyTorch model"):
-        convert.find_run(tmp_path, project_cfg, None)
-    runs = {}
-    for number in (1, 2, 3):
-        runs[number] = tmp_path / f"dlc-models-pytorch/iteration-0/dotsJan1-trainset80shuffle{number}/train"
-        runs[number].mkdir(parents=True)
-        (runs[number] / "pytorch_config.yaml").touch()
-    (runs[2] / "snapshot-best-100.pt").touch()
-    assert convert.find_run(tmp_path, project_cfg, None) == runs[2]
-    (runs[3] / "snapshot-050.pt").touch()
-    with pytest.raises(ValueError, match=r"--shuffle: \[2, 3\]"):
-        convert.find_run(tmp_path, project_cfg, None)
-    assert convert.find_run(tmp_path, project_cfg, 3) == runs[3]
-
-
-def test_the_input_size_is_the_one_video_size_or_the_given_one():
-    videos = {"a.mp4": {"crop": "0, 640, 0, 480"}, "b.mp4": {"crop": [10, 650, 20, 500]}}
-    assert convert.input_size(videos, [1, 1], None) == [640, 480]
-    assert convert.input_size(videos, [32, 32], (130, 90)) == [160, 96]
-    for bad in (None, {"a.mp4": None}, {**videos, "c.mp4": {"crop": "0, 800, 0, 600"}}):
-        with pytest.raises(ValueError, match="--size"):
-            convert.input_size(bad, [1, 1], None)
+def make_run(project, name):
+    run = project / "dlc-models-pytorch" / name / "train"
+    run.mkdir(parents=True)
+    (run / "pytorch_config.yaml").touch()
+    (run / "snapshot-050.pt").touch()
+    return run
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "match"),
     [
-        "",
-        "license: {}",
-        "license: {model: {id: unknown}, training_data: [{name: a}]}",
-        "license: {model: {id: MIT}, training_data: []}",
+        ("{Task: a, iteration: 0, multianimalproject: true}", "Multi-animal"),
+        ("{Task: a}", "Cannot read .*config.yaml: KeyError: 'iteration'"),
+        ("{Task: [}", "Cannot read .*config.yaml"),
+        (CONFIG, "PyTorch engine"),
     ],
 )
-def test_an_incomplete_license_is_refused(tmp_path, text):
-    path = tmp_path / "license.yaml"
-    path.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match="license"):
-        convert.read_license(path)
+def test_a_project_that_cannot_be_used_is_refused(tmp_path, text, match):
+    (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+    if "PyTorch" not in match:
+        make_run(tmp_path, "iteration-0/a")
+    with pytest.raises(ProjectError, match=match) as error:
+        read_project(tmp_path)
+    assert "\n" not in str(error.value)
+
+
+def test_the_only_run_of_the_current_iteration_is_the_default(tmp_path):
+    (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    old = make_run(tmp_path, "iteration-1/dotsJan1-trainset80shuffle1")
+    (tmp_path / "dlc-models-pytorch/iteration-0/dotsJan1-trainset80shuffle2/train").mkdir(parents=True)  # not trained
+    with pytest.raises(ProjectError, match="--run: iteration-1/dotsJan1-trainset80shuffle1$"):
+        choose_run(read_project(tmp_path), None)
+    assert choose_run(read_project(tmp_path), "iteration-1/dotsJan1-trainset80shuffle1") == old
+    first = make_run(tmp_path, "iteration-0/dotsJan1-trainset80shuffle1")
+    assert choose_run(read_project(tmp_path), None) == first
+    second = make_run(tmp_path, "iteration-0/dotsJan1-trainset95shuffle1")
+    with pytest.raises(ProjectError, match="--run"):
+        choose_run(read_project(tmp_path), None)
+    assert choose_run(read_project(tmp_path), "iteration-0/dotsJan1-trainset95shuffle1") == second
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1252"])
+def test_each_encoding_of_dlc_is_read(tmp_path, monkeypatch, encoding):
+    monkeypatch.setattr("locale.getencoding", lambda: "cp1252")
+    make_run(tmp_path, "iteration-0/a")
+    text = "Task: Mäuse\niteration: 0\nskeleton:\n- [Öhr, no]\n"  # DLC reads `no` as text, not as false.
+    (tmp_path / "config.yaml").write_bytes(text.encode(encoding))
+    project = read_project(tmp_path)
+    assert (project.task, project.skeleton) == ("Mäuse", [["Öhr", "no"]])
+
+
+def test_the_choices_of_a_project_are_printed_as_json(tmp_path):
+    (tmp_path / "config.yaml").write_text("{Task: dots, iteration: 0, video_sets: {a: {crop: '0, 64, 0, 48'}}}", encoding="utf-8")
+    make_run(tmp_path, "iteration-0/a")
+    run = subprocess.run([sys.executable, str(ROOT / "converter/project.py"), str(tmp_path)], capture_output=True, text=True, check=True)
+    assert json.loads(run.stdout) == {"task": "dots", "runs": ["iteration-0/a"], "run": "iteration-0/a", "video_sizes": [[64, 48]]}
+
+
+def test_only_a_project_with_no_crop_gives_the_video_sizes():
+    videos = {"a.mp4": {"crop": "0, 640, 0, 480"}, "b.mp4": {"crop": [0, 640, 0, 480]}, "c.mp4": None}
+    assert video_sizes({"video_sets": videos}) == [(640, 480)]
+    assert video_sizes({"video_sets": {**videos, "d.mp4": {"crop": "0, 800, 0, 600"}}}) == [(640, 480), (800, 600)]
+    assert video_sizes({"video_sets": {**videos, "d.mp4": {"crop": "100, 500, 50, 400"}}}) == []
+    assert video_sizes({"video_sets": videos, "cropping": True}) == []
+
+
+@pytest.mark.parametrize("text", ["640", "640x", "0x480", "-1x5", "640x480x3"])
+def test_a_wrong_size_is_refused(text):
+    with pytest.raises(argparse.ArgumentTypeError, match="WIDTHxHEIGHT"):
+        convert.parse_size(text)

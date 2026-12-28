@@ -1,9 +1,9 @@
 """Compare the raw outputs of exported ONNX files with those of DLC. Run it in the exporter environment.
 
-    uv run python -m deeplabcut_exporter.parity.raw_outputs EXPORT_FOLDER
+    uv run python -m deeplabcut_exporter.raw_outputs EXPORT_FOLDER
 
 EXPORT_FOLDER is the output of `converter/convert.py`. The CPU EP of skellytracker runs each file, and each batch that
-skellytracker makes from a batch 3 file.
+skellytracker makes from it.
 """
 
 import argparse
@@ -29,17 +29,16 @@ def compare(folder: Path) -> dict[str, dict[str, float]]:
         data = (folder / name).read_bytes()
         if hashlib.sha256(data).hexdigest() != facts["sha256"]:
             raise ValueError(f"{name} is not the file of export.json")
-        models = {(name, facts["batch"]): data}
-        if facts["batch"] == 3:
-            for batch in (1, 2, 6):
-                converted = model_batch_convert(folder / name, source_batch=3, target_batch=batch)
-                models[f"{name} converted to batch {batch}", batch] = converted
-        for (label, batch), model in models.items():
-            differences[label] = differences_of(label, model, batch, reference, record["outputs"], facts["precision"])
+        source, limit = facts["batch"], LIMITS[facts["precision"]]
+        differences[name] = differences_of(name, data, source, reference, record["outputs"], limit)
+        for batch in (1, 2, 6):
+            label = f"{name} converted to batch {batch}"
+            converted = model_batch_convert(folder / name, source_batch=source, target_batch=batch)
+            differences[label] = differences_of(label, converted, batch, reference, record["outputs"], limit)
     return differences
 
 
-def differences_of(label: str, model: bytes, batch: int, reference, names, precision: str) -> dict[str, float]:
+def differences_of(label: str, model: bytes, batch: int, reference, names, limit: float) -> dict[str, float]:
     session, _ = build_session(model, execution_provider="cpu")
     differences = {}
     for name, value in zip(names, session.run(list(names), {"image": reference["image"][:batch]}), strict=True):
@@ -47,7 +46,7 @@ def differences_of(label: str, model: bytes, batch: int, reference, names, preci
         if value.shape != expected.shape:
             raise ValueError(f"{label}: {name} has the shape {value.shape}, not {expected.shape}")
         differences[name] = float(np.abs(value - expected).max() / np.abs(expected).max())
-        if not differences[name] <= LIMITS[precision]:
+        if not differences[name] <= limit:
             raise ValueError(f"{label}: {name} differs by {differences[name]:.2g} of its largest value")
     return differences
 

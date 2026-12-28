@@ -30,7 +30,7 @@ cd converter && uv run --frozen python convert.py PROJECT OUTPUT
 [`converter/`](converter/README.md) gives the options. To run the ONNX files with skellytracker and compare them with DLC:
 
 ```sh
-uv run --frozen python -m deeplabcut_exporter.parity.raw_outputs OUTPUT
+uv run --frozen python -m deeplabcut_exporter.raw_outputs OUTPUT
 ```
 
 ## More

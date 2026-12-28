@@ -17,7 +17,7 @@ This entry supersedes [WYN4](WYN4-scope-training-and-export-in-one-repository.md
    FreeMoCap never need DLC.
 5. **The ONNX file gives raw heatmaps.** The host decodes them, by a rule of the sidecar spec. A point keeps the name
    that the project gives it.
-6. **Licence.** It is optional. With no licence, the record says that the licence and the training data are unknown.
+6. **Licence.** It is optional. The import into skellytracker writes it into the sidecar: `unknown` when the user gives none.
 7. **Example.** The open-field mouse of DLC (4 points), as a demo. It is a download of a GitHub release, not a file in git.
 8. **Not the exporter guide.** The guide is for models that the project publishes. This repository keeps its file format
    and its checks. The guide gets no text for this repository.

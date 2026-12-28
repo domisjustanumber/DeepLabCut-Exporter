@@ -8,13 +8,16 @@ The converter takes the best checkpoint. When DLC marked no best one, it takes t
 
 | Option | When you need it |
 |---|---|
-| `--shuffle 2` | The project has more than one trained network |
-| `--size 640x480` | `config.yaml` gives no video size, or more than one |
+| `--run iteration-0/mouseJan1-trainset95shuffle1` | The current iteration has not exactly one trained network |
+| `--size 640x480` | `config.yaml` gives no video size or more than one, or the project crops its videos |
 | `--model-id my-mouse` | The name of the model must not be the `Task` of the project |
-| `--license license.yaml` | You pass the model on. The file holds the `license` block of the [sidecar](https://github.com/domisjustanumber/skellyspecs/blob/1afdfa1ec4c22b30463aa90953e4821aa6da359e/model-sidecars/common/license.md). List ImageNet with `use: pretraining`, because DLC starts from ImageNet weights |
+
+`uv run --frozen python project.py PROJECT` prints the training runs and the video sizes of a project, as JSON.
 
 [ADR-NBH8](../decisions/entries/NBH8-conversion-from-three-project-files-to-two-onnx-files.md) gives the rules of the
 conversion.
 
-Test: `uv run --frozen python -m pytest tests`. It takes about 2 minutes, and it needs the environment of the root folder
+`export.json` of the output has no license: the import into skellytracker writes that block of the sidecar.
+
+Test: `uv run --frozen pytest`. It takes about 2 minutes, and it needs the environment of the root folder
 too.

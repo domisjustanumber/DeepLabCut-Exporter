@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from onnx import TensorProto, helper
 
-from deeplabcut_exporter.parity.raw_outputs import compare
+from deeplabcut_exporter.raw_outputs import compare
 
 
 @pytest.fixture
