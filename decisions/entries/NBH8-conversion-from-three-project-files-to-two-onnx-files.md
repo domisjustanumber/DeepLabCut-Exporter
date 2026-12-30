@@ -1,6 +1,6 @@
 # NBH8 — Conversion from three files of the project to two ONNX files
 
-**Status:** accepted, 2026-12-27 (user: the opset of the ResNet, and the input size from `config.yaml`; a session: the rest).
+**Status:** superseded by [5MSJ](5MSJ-the-conversion-in-the-plugin-and-its-comparison.md), 2026-12-30.
 
 This entry supersedes [3Q1M](3Q1M-raw-export-in-one-command.md). Its reasons for the kept rules, and its measurements,
 stay there.

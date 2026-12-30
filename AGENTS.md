@@ -14,8 +14,8 @@ The STE rule does not apply to an imported skill. Its text stays as its source w
 ## 1. Purpose
 
 This repository converts a trained project of the upstream library DeepLabCut (DLC) to ONNX files for
-skellytracker. The user brings the project. FreeMoCap runs the converter on the computer of the user
-([ADR-RG8Q](decisions/entries/RG8Q-the-users-example-project-and-the-pins-of-the-import.md)).
+skellytracker. The user brings the project. The converter is a plugin that FreeMoCap runs on the computer of the user
+([ADR-6VE8](decisions/entries/6VE8-the-converter-is-a-plugin-of-freemocap.md)).
 skellytracker and FreeMoCap run the result with no DLC installation.
 
 | Path | Role |
@@ -28,9 +28,7 @@ skellytracker and FreeMoCap run the result with no DLC installation.
 | `plans/` | A local working folder. Git ignores it. |
 | `CITATIONS.md`, `references.bib` | The form of a citation, and the sources of a published or decided thing ([section 5](#5-decision-log)) |
 | `research/` | The research notes and their sources. A module: its `AGENTS.md` holds the rules of a note. Its log is in `research/decisions/`. |
-| `converter/` | The converter, its environment with DLC, and its tests |
-| `deeplabcut_exporter/` | The checks that need skellytracker. It never imports DLC. |
-| `tests/` | The tests of the checks |
+| `plugin/` | The plugin, its environment with DLC, and its tests. The root environment has skellytracker, and no DLC. |
 
 ## 2. Skills
 
@@ -94,7 +92,8 @@ A blocked request fails the test.
 - Do not add `onnxruntime`, `onnxruntime-windowsml`, `onnxruntime-gpu` or `onnxruntime-directml`
   to the exporter environment. skellytracker brings ONNX Runtime. A second export environment can
   hold `onnxruntime`, but it must not run an ONNX file for a value of a check, a comparison, a
-  report or a bundle.
+  report or a bundle. The one exception is the comparison of the plugin with DLC
+  ([ADR-5MSJ](decisions/entries/5MSJ-the-conversion-in-the-plugin-and-its-comparison.md)).
 - skellytracker is the ONNX host. Until its 2.0.0 pre-release, take it from GitHub at a
   full commit SHA. Then pin the pre-release. Do not write host code for a spec section.
 - Read `skellyspecs` and skellytracker on GitHub. Change them only with a PR, as
@@ -103,7 +102,7 @@ A blocked request fails the test.
 - The sidecar writer code writes each sidecar. Never write a sidecar by hand.
 - The user decides each graph change of the graph review.
 - Never put an image or an ONNX file in git or in a PR.
-- Do not read the code of another branch of this repo or of another exporter. Work on `v2`.
+- Do not read the code of another branch of this repo or of another exporter. Work on `v2` or on a branch from it.
 - Keep images, videos, checkpoints and DLC projects outside git.
 Change only the code that your task needs.
 

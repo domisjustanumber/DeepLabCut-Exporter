@@ -1,14 +1,14 @@
 [project]
 name = "deeplabcut-exporter"
 version = "0.1.0"
-description = "Checks the ONNX files of a converted DeepLabCut project with skellytracker"
+description = "Checks what the DeepLabCut plugin hands to FreeMoCap, with skellytracker"
 requires-python = "==3.13.18"
 # Each package that skellytracker also uses has its version in the uv.lock of the pinned commit.
 # skellytracker brings ONNX Runtime. Do not add an onnxruntime package.
 dependencies = [
+    "freemocap-plugin[host]",
     "skellytracker",
     "numpy==2.5.5",
-    "onnx==1.22.0",
     "pyyaml==6.0.3",
 ]
 
@@ -24,8 +24,9 @@ environments = [
 ]
 
 [tool.uv.sources]
+freemocap-plugin = { path = "plugin/freemocap_plugin-0.1.0.dev0-py3-none-any.whl" }
 skellytracker = { git = "https://github.com/domisjustanumber/skellytracker", rev = "91743f38dc16299980eb4d189f85f9eec79c6d9a" }
 
 [tool.pytest.ini_options]
-testpaths = ["tools/tests", "tests"]
+testpaths = ["tools/tests"]
 pythonpath = ["."]

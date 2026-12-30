@@ -82,8 +82,8 @@ name = "deeplabcut-exporter"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "freemocap-plugin", extra = ["host"] },
     { name = "numpy" },
-    { name = "onnx" },
     { name = "pyyaml" },
     { name = "skellytracker" },
 ]
@@ -96,8 +96,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "freemocap-plugin", extras = ["host"], path = "plugin/freemocap_plugin-0.1.0.dev0-py3-none-any.whl" },
     { name = "numpy", specifier = "==2.5.5" },
-    { name = "onnx", specifier = "==1.22.0" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "skellytracker", git = "https://github.com/domisjustanumber/skellytracker?rev=91743f38dc16299980eb4d189f85f9eec79c6d9a" },
 ]
@@ -134,6 +134,23 @@ sdist = { url = "https://files.pythonhosted.org/packages/16/5e/b88b67bff5f878109
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl", hash = "sha256:d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3", size = 30962, upload-time = "2026-12-12T03:56:21.984Z" },
 ]
+
+[[package]]
+name = "freemocap-plugin"
+version = "0.1.0.dev0"
+source = { path = "plugin/freemocap_plugin-0.1.0.dev0-py3-none-any.whl" }
+wheels = [
+    { filename = "freemocap_plugin-0.1.0.dev0-py3-none-any.whl", hash = "sha256:74910c912eb47c3317936cc8f269cfc2be299bd486fbb0742c9aeb0e065d4782" },
+]
+
+[package.optional-dependencies]
+host = [
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "pyyaml", marker = "extra == 'host'", specifier = ">=6" }]
+provides-extras = ["host"]
 
 [[package]]
 name = "identify"

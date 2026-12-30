@@ -1,6 +1,6 @@
 # RG8Q — Scope: convert the DeepLabCut project of a user, train nothing and publish no example
 
-**Status:** accepted, 2026-12-28 (user: the scope, the example and the licence; a session: the pins).
+**Status:** superseded by [6VE8](6VE8-the-converter-is-a-plugin-of-freemocap.md), 2026-12-30.
 
 This entry supersedes [KCS2](KCS2-convert-the-project-of-a-user-and-train-nothing.md). Items 6, 7 and 10 changed.
 

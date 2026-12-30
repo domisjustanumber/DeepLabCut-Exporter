@@ -4,20 +4,21 @@ Converts a trained [DeepLabCut](https://github.com/DeepLabCut/DeepLabCut) (DLC) 
 [skellytracker](https://github.com/freemocap/skellytracker) and FreeMoCap. They run the converted model with no
 DLC installation.
 
-**Status: in work.** The conversion works. The import in FreeMoCap is on the branches `dom/deeplabcut` of skellytracker and
-FreeMoCap, and in no release yet. There, the window "Tracking downloads" has the button "Import DeepLabCut project…", and
-FreeMoCap gets the converter itself.
+**Status: in work.** This is a plugin of FreeMoCap. The plugin works, but no release of FreeMoCap has plugins yet.
 
 ## What it converts
 
 You need a project that you trained with DLC 3 (PyTorch), with one animal and a ResNet or an HRNet. TensorFlow and
-multi-animal projects do not work. The converter reads only three files of the project folder:
+multi-animal projects do not work. The plugin needs only three files of the project folder:
 
 | File | What it holds |
 |---|---|
 | `config.yaml` | The names of the points, their connections and the video size |
 | `dlc-models-pytorch/.../train/pytorch_config.yaml` | The network and the preprocessing |
 | `dlc-models-pytorch/.../train/snapshot-....pt` | The trained weights |
+
+It compares the converted model with DLC before it gives the model to FreeMoCap. With the folder `labeled-data`, it also shows the
+points on one of your pictures.
 
 ## Try it with a public project
 
@@ -26,20 +27,9 @@ DLC has a public project of a mouse in a box:
 has labelled images and no trained network. Get the folder, train it in DLC with the PyTorch engine and a ResNet or an
 HRNet, and then import the folder.
 
-## Use without FreeMoCap
+## Work on the plugin
 
-Install [uv](https://docs.astral.sh/uv/). Then run the converter. The first run installs DLC and PyTorch (1.4 GB). It
-needs no GPU.
-
-```sh
-cd converter && uv run --frozen python convert.py PROJECT OUTPUT
-```
-
-[`converter/`](converter/README.md) gives the options. To run the ONNX files with skellytracker and compare them with DLC:
-
-```sh
-uv run --frozen python -m deeplabcut_exporter.raw_outputs OUTPUT
-```
+[`plugin/`](plugin/README.md) has the plugin and tells how to run it without FreeMoCap.
 
 ## More
 

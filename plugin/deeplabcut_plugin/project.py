@@ -1,13 +1,6 @@
-"""Read what the conversion needs from the folder of a DeepLabCut (DLC) project.
+"""Read what the conversion needs from the folder of a DeepLabCut (DLC) project. It does not load DLC, so it is fast."""
 
-    uv run python project.py PROJECT
-
-prints, as JSON, what a user can choose from: the training runs and the video sizes. It does not load DLC, so it is fast.
-"""
-
-import json
 import locale
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -22,6 +15,7 @@ class ProjectError(ValueError):
 
 @dataclass(frozen=True)
 class Project:
+    folder: Path
     task: str
     runs: dict[str, Path]  # Each training run with a checkpoint: its name and its `train` folder.
     run: str | None  # The only run of the current iteration.
@@ -54,7 +48,7 @@ def read_yaml(path: Path) -> dict:
 def read_project(folder: Path) -> Project:
     path = folder / "config.yaml"
     if not path.is_file():
-        raise ProjectError(f"{folder} has no config.yaml. Give the folder of a DeepLabCut project")
+        raise ProjectError(f"{folder} has no config.yaml. Choose the folder of a DeepLabCut project")
     with reading(path):
         config = read_yaml(path)
         if config.get("multianimalproject"):
@@ -62,6 +56,7 @@ def read_project(folder: Path) -> Project:
         runs = find_runs(folder)
         current = [name for name in runs if name.startswith(f"iteration-{config['iteration']}/")]
         return Project(
+            folder=folder,
             task=str(config["Task"]),
             runs=runs,
             run=current[0] if len(current) == 1 else None,
@@ -91,22 +86,3 @@ def video_sizes(config: dict) -> list[tuple[int, int]]:
     if config.get("cropping") or any(x1 or y1 for x1, _, y1, _ in boxes):
         return []
     return sorted({(x2, y2) for _, x2, _, y2 in boxes})
-
-
-def choose_run(project: Project, name: str | None) -> Path:
-    name = name or project.run
-    if name not in project.runs:
-        raise ProjectError(f"Give one training run with --run: {', '.join(project.runs)}")
-    return project.runs[name]
-
-
-def main() -> None:
-    try:
-        project = read_project(Path(sys.argv[1]).resolve())
-    except ProjectError as error:
-        sys.exit(f"error: {error}")
-    print(json.dumps({"task": project.task, "runs": list(project.runs), "run": project.run, "video_sizes": project.video_sizes}))
-
-
-if __name__ == "__main__":
-    main()
