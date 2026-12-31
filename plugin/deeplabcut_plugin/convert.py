@@ -2,7 +2,9 @@
 
 It reads three files of the project: `config.yaml`, and `pytorch_config.yaml` and the best checkpoint of the training
 run. It writes one fp32 and one fp16 ONNX file, from the normalized image to the raw heatmaps and offsets. The input and
-the outputs of the fp16 file are float32 too.
+the outputs of the fp16 file are float32 too. There is no fp16 file when the network does not work in fp16.
+
+The project can come from somebody else, so nothing in it may run code, or open a file or an address that it names.
 """
 
 import hashlib
@@ -21,7 +23,6 @@ import torch
 from deeplabcut.pose_estimation_pytorch.apis.utils import get_model_snapshots
 from deeplabcut.pose_estimation_pytorch.config import PoseConfig
 from deeplabcut.pose_estimation_pytorch.models.model import PoseModel
-from deeplabcut.pose_estimation_pytorch.models.predictors import HeatmapPredictor
 from deeplabcut.pose_estimation_pytorch.task import Task
 from onnxconverter_common.float16 import convert_float_to_float16
 
@@ -35,6 +36,8 @@ OPSETS = {"ResNet": 20, "HRNet": 23}
 # The largest difference of one raw value from DLC, as a share of the largest value of its output. The fp16 limit finds a
 # broken conversion only: ONNX Runtime calculates parts of an fp16 file in float32 on the CPU.
 LIMITS = {"fp32": 1e-3, "fp16": 5e-2}
+# So the comparison does not find a value that is too large for fp16 (65504). This limit leaves space for other pictures.
+LARGEST_FP16_VALUE = 65504 / 4
 
 
 @dataclass(frozen=True)
@@ -71,12 +74,18 @@ def check_supported(model_cfg: dict) -> None:
     """Refuse a model that the sidecar cannot describe."""
     method = model_cfg["method"].upper()
     backbone = model_cfg["model"]["backbone"]["type"]
-    heads = {name: head["type"] for name, head in model_cfg["model"]["heads"].items()}
-    if Task(model_cfg["method"]) != Task.BOTTOM_UP or backbone not in OPSETS or heads != {"bodypart": "HeatmapHead"}:
+    heads = {name: (head["type"], head["predictor"]["type"]) for name, head in model_cfg["model"]["heads"].items()}
+    neck = model_cfg["model"].get("neck")
+    known = backbone in OPSETS and heads == {"bodypart": ("HeatmapHead", "HeatmapPredictor")} and not neck
+    if Task(model_cfg["method"]) != Task.BOTTOM_UP or not known:
         raise ProjectError(
-            f"Not supported: method {method}, backbone {backbone}, heads {heads}. "
+            f"Not supported: method {method}, backbone {backbone}, heads {heads}, neck {neck}. "
             "Use a single-animal ResNet or HRNet with the heatmap head"
         )
+    # With a `:` or a `/`, timm gets the network from a folder or from Hugging Face.
+    name = str(model_cfg["model"]["backbone"]["model_name"])
+    if not re.fullmatch(r"[\w.]+", name):
+        raise ProjectError(f"Not supported: the network {name}. Use a ResNet or an HRNet that DeepLabCut has")
 
     # Each transform here changes the picture that the network sees, so an unknown one must not pass.
     transforms = {name: value for name, value in model_cfg["data"]["inference"].items() if value}
@@ -92,6 +101,26 @@ def check_supported(model_cfg: dict) -> None:
         raise ProjectError("Not supported: a model that was trained with memory replay")
 
 
+def network(model_cfg: dict) -> dict:
+    """The settings that shape the network, from a list of known ones. Each other one is only for the training."""
+    backbone, head = model_cfg["model"]["backbone"], model_cfg["model"]["heads"]["bodypart"]
+    size = {"ResNet": ["output_stride"], "HRNet": ["stride", "interpolate_branches", "increased_channel_count"]}[backbone["type"]]
+    decode = ["type", "apply_sigmoid", "clip_scores", "location_refinement", "locref_std"]
+    return {
+        "backbone": {name: backbone[name] for name in ["type", "model_name", *size] if name in backbone},
+        "heads": {
+            "bodypart": {
+                **{name: head[name] for name in ("type", "heatmap_config", "locref_config") if name in head},
+                "predictor": {name: head["predictor"][name] for name in decode if name in head["predictor"]},
+                # DLC builds these three too, and only the training uses them.
+                "target_generator": {"type": "HeatmapGaussianGenerator", "num_heatmaps": 1, "pos_dist_thresh": 17},
+                "criterion": {"type": "WeightedMSECriterion"},
+                "aggregator": None,
+            }
+        },
+    }
+
+
 def input_size(size: tuple[int, int], model_cfg: dict) -> tuple[int, int]:
     """The width and height, rounded up to the multiple that the padding of DLC gives."""
     padding = model_cfg["data"]["inference"].get("auto_padding") or {}
@@ -102,8 +131,6 @@ def input_size(size: tuple[int, int], model_cfg: dict) -> tuple[int, int]:
 
 def decode_block(predictor: torch.nn.Module, stride: float) -> dict:
     """The decode of DLC, with the field names of the sidecar spec."""
-    if not isinstance(predictor, HeatmapPredictor):
-        raise ProjectError(f"Not supported: the predictor {type(predictor).__name__}")
     if not predictor.apply_sigmoid and not predictor.clip_scores:
         raise ProjectError("Not supported: the scores have no limit. Set clip_scores or apply_sigmoid of the predictor")
     block = {
@@ -152,39 +179,54 @@ def to_fp16(fp32: onnx.ModelProto) -> onnx.ModelProto:
     return convert_float_to_float16(copy, keep_io_types=True)
 
 
-def point_names(bodyparts: list[str]) -> dict[str, str]:
-    """The name of each point in FreeMoCap, which has no space and no `/`."""
-    names = {str(part): re.sub(r"[\s/]+", "_", str(part).strip()) for part in bodyparts}
-    if len(set(names.values())) != len(names):
-        raise ProjectError("Two points of the project have the same name when spaces become underscores. Rename one in DeepLabCut")
-    return names
-
-
 def load_model(run: Path, model_cfg: dict) -> PoseModel:
     # The last snapshot of DLC is the best one, when the training found a best one.
     with reading(run):
         checkpoint = get_model_snapshots(-1, run, Task(model_cfg["method"]))[0].path
-    with reading(checkpoint):
-        model = PoseModel.build(model_cfg["model"])
+    with reading(run / "pytorch_config.yaml"):
+        model = PoseModel.build(network(model_cfg))
+    try:
         model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True)["model"], strict=True)
+    except Exception as error:  # the text of torch is long, and tells the user to load the file with no protection
+        raise ProjectError(
+            f"Cannot use {checkpoint}. The file is damaged, or it does not belong to the network in pytorch_config.yaml"
+        ) from error
     return model.eval()
+
+
+def run_dlc(raw: RawOutputs, test_input: np.ndarray) -> tuple[dict[str, np.ndarray], float]:
+    """The outputs of DLC, and the largest value of all its layers."""
+    largest = [0.0]
+
+    def note(layer, inputs, output):
+        if isinstance(output, torch.Tensor):
+            largest.append(float(output.abs().max()))
+
+    hooks = [layer.register_forward_hook(note) for layer in raw.modules()]
+    with torch.inference_mode():
+        outputs = {name: value.numpy() for name, value in zip(raw.names, raw(torch.from_numpy(test_input)), strict=True)}
+    for hook in hooks:
+        hook.remove()
+    return outputs, max(largest)
 
 
 def convert(
     project: Project,
-    run_name: str,
+    run: Path,
     camera_size: tuple[int, int],
+    points: dict[str, str],
     folder: Path,
     file_stem: str,
     progress: Callable[[float, str], None] = lambda fraction, text: None,
 ) -> Model:
-    """Write the ONNX files into `folder`. Raise `ProjectError` when the conversion cannot use the project."""
-    run = project.runs[run_name]
+    """Write the ONNX files into `folder`. Raise `ProjectError` when the conversion cannot use the project.
+
+    `run` is one of `project.runs`, and `points` gives the name in FreeMoCap for each point of the run.
+    """
     progress(0.1, "Reading the network")
     with reading(run / "pytorch_config.yaml"):
         model_cfg = PoseConfig.from_dict(read_yaml(run / "pytorch_config.yaml")).to_dict()
         check_supported(model_cfg)
-    names = point_names(model_cfg["metadata"]["bodyparts"])
     width, height = input_size(camera_size, model_cfg)
     model = load_model(run, model_cfg)
     predictor, stride = model.heads["bodypart"].predictor, model.get_stride("bodypart")
@@ -192,37 +234,40 @@ def convert(
 
     raw = RawOutputs(model)
     test_input, picture = make_test_input(project.folder, BATCH, width, height)
-    with torch.inference_mode():
-        expected = {name: value.numpy() for name, value in zip(raw.names, raw(torch.from_numpy(test_input)), strict=True)}
-    if expected["heatmap"].shape[1] != len(names):
-        raise ProjectError(f"The model gives {expected['heatmap'].shape[1]} points, but the project has {len(names)}")
+    expected, largest_value = run_dlc(raw, test_input)
+    if expected["heatmap"].shape[1] != len(points):
+        raise ProjectError(f"The model gives {expected['heatmap'].shape[1]} points, but the project has {len(points)}")
 
     progress(0.3, "Converting to ONNX")
     fp32 = to_onnx(raw, width, height, OPSETS[model_cfg["model"]["backbone"]["type"]])
-    protos = {"fp32": fp32, "fp16": to_fp16(fp32)}
+    protos = {"fp32": fp32}
+    if largest_value <= LARGEST_FP16_VALUE:
+        protos["fp16"] = to_fp16(fp32)
 
     progress(0.7, "Comparing with DeepLabCut")
     files, differences, outputs = {}, {}, {}
     for precision, proto in protos.items():
         clean(proto)
         onnx.checker.check_model(proto, full_check=True)
-        files[precision] = proto.SerializeToString(deterministic=True)
-        differences[precision], outputs[precision] = largest_difference(files[precision], test_input, expected)
-        if not differences[precision] <= LIMITS[precision]:
-            raise ProjectError(f"The converted {precision} model gives other results than DeepLabCut: {differences[precision]:.2%} apart")
+        data = proto.SerializeToString(deterministic=True)
+        difference, found = largest_difference(data, test_input, expected)
+        if difference <= LIMITS[precision]:
+            files[precision], differences[precision], outputs[precision] = data, difference, found
+        elif precision == "fp32":
+            raise ProjectError(f"The converted model gives other results than DeepLabCut: {difference:.2%} apart")
     if picture is not None:
         first = {name: torch.from_numpy(value[:1]) for name, value in outputs["fp32"].items()}
-        [[points]] = predictor(stride, first)["poses"].numpy()  # one picture, one subject
-        picture = draw_points(picture, dict(zip(names.values(), points, strict=True)))
+        [[places]] = predictor(stride, first)["poses"].numpy()  # one picture, one subject
+        picture = draw_points(picture, dict(zip(points.values(), places, strict=True)))
 
     folder.mkdir(parents=True, exist_ok=True)
-    file_names = {precision: f"{file_stem}-{width}x{height}_b{BATCH}_{precision}.onnx" for precision in files}
+    file_names = {precision: f"{file_stem}-{height}x{width}_b{BATCH}_{precision}.onnx" for precision in files}
     for precision, data in files.items():
         (folder / file_names[precision]).write_bytes(data)
     return Model(
-        points=list(names.values()),
+        points=list(points.values()),
         # DLC puts example names in the skeleton of each new project, and many users leave them there.
-        edges=[[names[point] for point in line] for line in project.skeleton if len(line) == 2 and set(line) <= set(names)],
+        edges=[[points[point] for point in line] for line in project.skeleton if len(line) == 2 and set(line) <= set(points)],
         size=(width, height),
         decode=decode,
         outputs={name: list(value.shape[1:]) for name, value in expected.items()},

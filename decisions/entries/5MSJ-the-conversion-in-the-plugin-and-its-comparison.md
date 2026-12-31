@@ -1,6 +1,6 @@
 # 5MSJ — The conversion in the plugin, and its comparison with DeepLabCut
 
-**Status:** accepted, 2026-12-30 (user: the comparison before the model is handed over; a session: the rest).
+**Status:** superseded by [2PCW](2PCW-the-conversion-its-limits-and-a-project-of-somebody-else.md), 2026-12-30; accepted, 2026-12-30 (user: the comparison before the model is handed over; a session: the rest).
 
 This entry supersedes [NBH8](NBH8-conversion-from-three-project-files-to-two-onnx-files.md). Items 1, 3, 8 and 9 changed. The
 reasons for the kept rules stay there.

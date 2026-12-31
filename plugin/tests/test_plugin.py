@@ -1,11 +1,13 @@
 """Let DLC train a small drawn project on the CPU, with no download, and import it with the test host of FreeMoCap.
 
 The test host and the check of the batches run in the environment of the root folder, which has skellytracker, so install
-that one too (`uv sync --frozen` in the root folder).
+that one too (`uv sync --frozen` in the root folder). `PLUGIN_FOLDER` names an installed plugin that the test host starts
+in place of this folder: the CI unpacks the zip of a release for it.
 """
 
 import copy
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -19,16 +21,17 @@ import numpy as np
 import onnx
 import pandas as pd
 import pytest
+import torch
 import yaml
 from deeplabcut_plugin import convert, describe
 from deeplabcut_plugin.__main__ import choices
 from deeplabcut_plugin.compare import largest_difference, make_test_input
-from deeplabcut_plugin.describe import model_id_for
-from deeplabcut_plugin.project import ProjectError, read_project, video_sizes
-from freemocap_plugin.screens import flatten, screen_problems
+from deeplabcut_plugin.project import ProjectError, bodyparts, read_project, video_sizes
+from freemocap_plugin_kit.screens import flatten, screen_problems
 
 PLUGIN = Path(__file__).parents[1]
 ROOT = PLUGIN.parent
+INSTALLED = os.environ.get("PLUGIN_FOLDER")
 NAMES = ["nose", "tail base"]
 WIDTH, HEIGHT = 128, 96
 
@@ -70,8 +73,18 @@ def trained(request, tmp_path_factory):
 
     config = make_project(tmp_path_factory.mktemp(request.param))
     build = PoseModel.build
+
+    def build_with_no_download(cfg, **kw):
+        model = build(cfg, **{**kw, "pretrained_backbone": False})
+        # DLC keeps the statistics of a pretrained HRNet. With random weights, its values then grow to more than fp16 can hold.
+        model.backbone.freeze_bn_stats = False
+        for layer in model.modules():
+            if isinstance(layer, torch.nn.BatchNorm2d):
+                layer.momentum = 1
+        return model
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(PoseModel, "build", lambda cfg, **kw: build(cfg, **{**kw, "pretrained_backbone": False}))
+        patch.setattr(PoseModel, "build", build_with_no_download)
         deeplabcut.create_training_dataset(
             config, Shuffles=[1], net_type=request.param, engine=Engine.PYTORCH, userfeedback=False
         )
@@ -96,7 +109,8 @@ def launch(folder: Path, script: dict) -> tuple[int, str]:
     folder.mkdir(exist_ok=True)
     (folder / "answers.json").write_text(json.dumps(script), encoding="utf-8")
     run = subprocess.run(
-        ["uv", "run", "--frozen", "--project", ROOT, "python", "-m", "freemocap_plugin.test_host", PLUGIN, "--python", sys.executable]
+        ["uv", "run", "--frozen", "--project", ROOT, "python", "-m", "freemocap_plugin_kit.test_host"]
+        + ([INSTALLED] if INSTALLED else [PLUGIN, "--python", sys.executable])
         + ["--answers", folder / "answers.json", "--keep", folder / "work"],
         cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
     )  # fmt: skip
@@ -107,8 +121,8 @@ def launch(folder: Path, script: dict) -> tuple[int, str]:
 def imported(trained):
     """Two imports of one project: the folder of each, and what the test host showed."""
     net_type, project = trained
-    name = {"name": "Dots"} if net_type == "resnet_50" else {"name": "Dots", "width": 130, "height": 90}
-    script = {"answers": [{"folder": str(project)}, name, {"name": "Two dots"}], "taken_names": ["dots"]}
+    first = {"name": "Dots", "license": "MIT"} | ({} if net_type == "resnet_50" else {"width": 130, "height": 90})
+    script = {"answers": [{"folder": str(project)}, first, {**first, "name": "Two dots"}], "taken_names": ["dots"]}
     folders = [project.parent / "import1", project.parent / "import2"]
     results = [launch(folder, script) for folder in folders]
     assert [code for code, _ in results] == [0, 0], results
@@ -120,7 +134,9 @@ def test_an_import_passes_the_checks_of_skellytracker_and_shows_the_comparison(i
     assert "('dots', 'taken')" in shown and "('two-dots', 'free')" in shown
     assert "checked by skellytracker" in shown and "imported: two-dots" in shown
     assert "gives the results of DeepLabCut" in shown
-    assert ("check.png" in shown) == (net_type == "resnet_50")
+    assert "Another model has this name" in shown
+    has_pictures = net_type == "resnet_50"
+    assert ("check.png" in shown, "advice" in shown) == (has_pictures, not has_pictures)  # the advice is to show a picture
 
 
 def test_two_imports_are_equal(imported):
@@ -134,7 +150,7 @@ def test_the_files_describe_the_model(imported):
     width, height, stride = {"resnet_50": (128, 96, 8), "hrnet_w18": (160, 96, 2)}[net_type]
     cells = [height // stride + 1, width // stride + 1]
     sidecar = yaml.safe_load((work / "deeplabcut/two-dots/two-dots.yaml").read_text(encoding="utf-8"))
-    assert sidecar["display_name"] == "Two dots"
+    assert (sidecar["display_name"], sidecar["license"]["model"]) == ("Two dots", {"id": "MIT"})
     assert sidecar["keypoint"]["point_names"] == ["nose", "tail_base"]
     assert sidecar["keypoint"]["skeletons"] == [{"name": "project", "edges": [["nose", "tail_base"]]}]
     assert sidecar["keypoint"]["decode"] == {
@@ -142,13 +158,15 @@ def test_the_files_describe_the_model(imported):
         "refinement": "offsets", "offset_scale": 7.2801, "stride": stride,
     }  # fmt: skip
     [(size, entry)] = sidecar["sizes"].items()
-    assert size == f"{width}x{height}"
+    assert size == f"{height}x{width}"
+    assert sorted(path.name for path in work.rglob("*.onnx")) == [f"two-dots-{size}_b3_{name}.onnx" for name in ("fp16", "fp32")]
     assert entry["onnx"]["output_shapes"] == [[3, 2, *cells], [3, 4, *cells]]
     assert list(entry["onnx"]["precision_artifacts"]) == ["fp32", "fp16"]
     schema = yaml.safe_load((work / "landmark_schemas/deeplabcut_two_dots.yaml").read_text(encoding="utf-8"))
     assert schema["groups"] == [{"name": "points", "points": ["nose", "tail_base"]}]
     pipeline = yaml.safe_load((work / "pipelines/two-dots.pipeline.yaml").read_text(encoding="utf-8"))
     assert pipeline["outputs"] == {"keypoints": "subject.keypoints"}
+    assert pipeline["nodes"][0]["params"] == {"key": "two-dots@deeplabcut==1.0.0", "size": size}
 
 
 def test_the_resnet_has_no_group_normalization(imported):
@@ -184,12 +202,23 @@ def test_the_batches_of_skellytracker_give_the_same_results(imported):
     subprocess.run(command, cwd=ROOT, check=True)
 
 
+def convert_dots(project_folder, folder):
+    project = read_project(project_folder)
+    return convert.convert(project, project.runs[project.run], (128, 96), dict(zip(NAMES, "ab", strict=True)), folder, "dots")
+
+
 def test_a_model_with_other_results_than_dlc_is_refused(trained, tmp_path, monkeypatch):
     monkeypatch.setattr(convert, "LIMITS", {"fp32": -1})
-    project = read_project(trained[1])
     with pytest.raises(ProjectError, match="other results than DeepLabCut"):
-        convert.convert(project, project.run, (128, 96), tmp_path, "dots")
+        convert_dots(trained[1], tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("limit", "value"), [("LIMITS", {"fp32": 1e-3, "fp16": -1}), ("LARGEST_FP16_VALUE", 0)])
+def test_only_the_fp16_file_is_left_out_when_only_it_is_bad(trained, tmp_path, monkeypatch, limit, value):
+    monkeypatch.setattr(convert, limit, value)
+    assert list(convert_dots(trained[1], tmp_path).files) == ["fp32"]
+    assert [path.name for path in tmp_path.iterdir()] == ["dots-96x128_b3_fp32.onnx"]
 
 
 def test_one_wrong_value_shows_in_the_difference():
@@ -222,6 +251,8 @@ def test_a_labelled_picture_of_each_size_becomes_the_test_input(tmp_path):
     image, picture = make_test_input(tmp_path, 3, 64, 32)
     assert (image.shape, picture.shape, picture[0, 49].tolist(), picture[0, 50].tolist()) == ((3, 3, 32, 64), (32, 64, 3), [255, 0, 0], [0, 0, 0])
     assert image[0, 2, 0, 0] > 2 and image[0, 0, 0, 0] < -2  # blue is the last channel
+    (folder / "._a.png").write_bytes(b"a note of macOS")
+    assert make_test_input(tmp_path, 3, 64, 32)[1] is not None
     for data in (b"no picture", b""):
         (folder / "a.png").write_bytes(data)
         assert make_test_input(tmp_path, 3, 64, 32)[1] is None
@@ -248,6 +279,10 @@ def test_a_model_that_the_sidecar_cannot_describe_is_refused(trained):
     convert.check_supported(model_cfg)
     for match, path, value in (
         ("backbone CSPNeXt", "model.backbone.type", "CSPNeXt"),
+        ("network hf-hub:a/b", "model.backbone.model_name", "hf-hub:a/b"),
+        ("network local-dir:a", "model.backbone.model_name", "local-dir:a"),
+        ("neck", "model.neck", {"type": "Transformer", "pretrained": "weights.pt"}),
+        ("OtherPredictor", "model.heads.bodypart.predictor.type", "OtherPredictor"),
         ("resize", "data.inference.resize", {"height": 64, "width": 64}),
         ("scale_to_unit_range", "data.inference.scale_to_unit_range", True),
         ("min_width", "data.inference.auto_padding", {"min_width": 640}),
@@ -260,10 +295,47 @@ def test_a_model_that_the_sidecar_cannot_describe_is_refused(trained):
             convert.check_supported(changed)
 
 
+def test_a_prepared_project_runs_nothing_and_opens_no_connection(trained, tmp_path, monkeypatch):
+    from deeplabcut.pose_estimation_pytorch.config import PoseConfig
+
+    def refuse(*args):
+        raise AssertionError("a connection")
+
+    monkeypatch.setattr("socket.socket.connect", refuse)
+    project = read_project(trained[1])
+    run = project.runs[project.run]
+    model_cfg = PoseConfig.from_any(run / "pytorch_config.yaml").to_dict()
+    # DLC would build each of these. The settings that the network needs are the only ones that reach it.
+    for path, value in (
+        ("model.backbone.pretrained", True),
+        ("model.backbone.repo_id", "a/b"),
+        ("model.heads.bodypart.weight_init", {"type": "a", "path": "weights.pt"}),
+        ("model.heads.bodypart.criterion", {"type": "a"}),
+        ("model.heads.bodypart.target_generator", {"type": "a"}),
+    ):
+        set_field(model_cfg, path, value)
+    convert.load_model(run, model_cfg)
+
+    class Program:
+        def __reduce__(self):
+            return Path.touch, (tmp_path / "it-ran",)
+
+    for content in ({"model": Program()}, {"model": {}}, {}, []):
+        torch.save(content, tmp_path / "snapshot-010.pt")
+        with pytest.raises(ProjectError, match="is damaged, or it does not belong"):
+            convert.load_model(tmp_path, model_cfg)
+    (tmp_path / "snapshot-010.pt").write_text("no checkpoint")
+    with pytest.raises(ProjectError, match="is damaged, or it does not belong"):
+        convert.load_model(tmp_path, model_cfg)
+    assert not (tmp_path / "it-ran").exists()
+
+
 def test_scores_with_no_limit_are_refused():
-    assert convert.decode_block(convert.HeatmapPredictor(), 8)["score_activation"] == "sigmoid"
+    predictor = SimpleNamespace(apply_sigmoid=True, clip_scores=False, location_refinement=False)
+    assert convert.decode_block(predictor, 8)["score_activation"] == "sigmoid"
+    predictor.apply_sigmoid = False
     with pytest.raises(ProjectError, match="no limit"):
-        convert.decode_block(convert.HeatmapPredictor(apply_sigmoid=False), 8)
+        convert.decode_block(predictor, 8)
 
 
 def test_a_folder_with_no_project_shows_the_reason_on_the_screen(tmp_path):
@@ -273,9 +345,15 @@ def test_a_folder_with_no_project_shows_the_reason_on_the_screen(tmp_path):
 
 def test_a_network_that_cannot_be_read_ends_the_import_with_one_sentence(tmp_path):
     (tmp_path / "config.yaml").write_text("{Task: dots, iteration: 0, video_sets: {a: {crop: '0, 64, 0, 48'}}}", encoding="utf-8")
-    make_run(tmp_path, "iteration-0/a")
-    code, shown = launch(tmp_path / "run", {"answers": [{"folder": str(tmp_path)}, {}]})
-    assert code == 1 and "\nfailed: Cannot read " in shown and "Traceback" not in shown
+    config = make_run(tmp_path, "iteration-0/a") / "pytorch_config.yaml"
+    for number, (text, message) in enumerate((
+        ("", "\nfailed: Cannot read "),
+        ("{metadata: {bodyparts: [left ear, left_ear]}}", "\nfailed: More than one point has the name left_ear. Change"),
+        ("{metadata: {bodyparts: [ear]}}", "\nfailed: Cannot read "),
+    )):  # fmt: skip
+        config.write_text(text, encoding="utf-8")
+        code, shown = launch(tmp_path / str(number), {"answers": [{"folder": str(tmp_path)}, {"license": "unknown"}]})
+        assert code == 1 and message in shown
 
 
 def test_the_description_names_the_formats_that_the_plugin_writes():
@@ -287,10 +365,10 @@ def test_the_description_names_the_formats_that_the_plugin_writes():
 @pytest.mark.parametrize(
     ("runs", "sizes", "fields"),
     [
-        (["a"], [(640, 480)], ["name"]),
-        (["a", "b"], [(640, 480)], ["name", "run"]),
-        (["a"], [], ["name", "width", "height"]),
-        (["a"], [(640, 480), (800, 600)], ["name", "width", "height"]),
+        (["a"], [(640, 480)], ["license", "name"]),
+        (["a", "b"], [(640, 480)], ["run", "license", "name"]),
+        (["a"], [], ["width", "height", "license", "name"]),
+        (["a"], [(640, 480), (800, 600)], ["width", "height", "license", "name"]),
     ],
 )
 def test_the_second_screen_asks_only_what_the_project_does_not_tell(runs, sizes, fields):
@@ -298,22 +376,9 @@ def test_the_second_screen_asks_only_what_the_project_does_not_tell(runs, sizes,
     screen = flatten(choices(project).model_json_schema())
     assert screen_problems(screen) == []
     assert list(screen["properties"]) == fields
-    assert screen["properties"]["name"]["default"] == "dots" * 12 + "do"
+    assert screen["properties"]["name"]["default"] == "dots" * 10
     if "width" in fields:
         assert screen["properties"]["width"].get("default") == (640 if sizes else None)
-
-
-def test_a_name_gives_an_id_that_freemocap_accepts():
-    assert [model_id_for(name) for name in ("My mouse!", "2 mice", "a" * 50)] == ["my-mouse", "dlc-2-mice", "a" * 50]
-    for name, match in (("ä", "letter from a to z"), ("Con", "Windows"), ("9" * 50, "too long")):
-        with pytest.raises(ProjectError, match=match):
-            model_id_for(name)
-
-
-def test_two_points_that_get_one_name_are_refused():
-    assert convert.point_names(["left ear", "tail/base", 3]) == {"left ear": "left_ear", "tail/base": "tail_base", "3": "3"}
-    with pytest.raises(ProjectError, match="same name"):
-        convert.point_names(["left ear", "left_ear"])
 
 
 CONFIG = "{Task: dots, date: Jan1, iteration: 0}"
@@ -331,8 +396,9 @@ def make_run(project, name):
     ("text", "match"),
     [
         ("{Task: a, iteration: 0, multianimalproject: true}", "Multi-animal"),
-        ("{Task: a}", "Cannot read .*config.yaml: KeyError: 'iteration'"),
+        ("{Task: a}", "Cannot read .*config.yaml.*KeyError: 'iteration'"),
         ("{Task: [}", "Cannot read .*config.yaml"),
+        ("", "Cannot read .*config.yaml"),
         (CONFIG, "PyTorch engine"),
     ],
 )
@@ -368,19 +434,31 @@ def test_each_encoding_of_dlc_is_read(tmp_path, monkeypatch, encoding):
     assert (project.task, project.skeleton) == ("Mäuse", [["Öhr", "no"]])
 
 
+def test_the_letters_of_another_computer_are_not_guessed(tmp_path, monkeypatch):
+    monkeypatch.setattr("locale.getencoding", lambda: "utf-8")
+    (tmp_path / "config.yaml").write_bytes("Task: Mäuse".encode("cp1252"))
+    with pytest.raises(ProjectError, match="save it as UTF-8"):
+        read_project(tmp_path)
+
+
+def test_the_points_come_from_the_training_run(tmp_path):
+    run = make_run(tmp_path, "iteration-0/a")
+    (run / "pytorch_config.yaml").write_text("{metadata: {bodyparts: [left ear, 3]}}", encoding="utf-8")
+    assert bodyparts(run) == ["left ear", "3"]
+
+
 def test_only_a_project_with_no_crop_gives_the_video_sizes():
     videos = {"a.mp4": {"crop": "0, 640, 0, 480"}, "b.mp4": {"crop": [0, 640, 0, 480]}, "c.mp4": None}
     assert video_sizes({"video_sets": videos}) == [(640, 480)]
     assert video_sizes({"video_sets": {**videos, "d.mp4": {"crop": "0, 800, 0, 600"}}}) == [(640, 480), (800, 600)]
     assert video_sizes({"video_sets": {**videos, "d.mp4": {"crop": "100, 500, 50, 400"}}}) == []
     assert video_sizes({"video_sets": videos, "cropping": True}) == []
+    assert video_sizes({"video_sets": {"a.mp4": {"crop": "0, 0, 0, 0"}}}) == []
 
 
 def test_the_zip_has_the_plugin_and_no_tests(tmp_path):
-    for name in ("a.zip", "b.zip"):
-        subprocess.run([sys.executable, PLUGIN / "pack.py", tmp_path / name], check=True, capture_output=True)
-    assert (tmp_path / "a.zip").read_bytes() == (tmp_path / "b.zip").read_bytes()
-    with zipfile.ZipFile(tmp_path / "a.zip") as archive:
+    subprocess.run([sys.executable, "-m", "freemocap_plugin_kit.pack", PLUGIN, tmp_path], check=True)
+    with zipfile.ZipFile(next(tmp_path.glob("*.zip"))) as archive:
         names = set(archive.namelist())
     assert {"pyproject.toml", "uv.lock", "LICENSE", "deeplabcut_plugin/__main__.py"} <= names
     assert not any(name.startswith("tests") or "__pycache__" in name for name in names)

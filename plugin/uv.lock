@@ -271,7 +271,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "deeplabcut" },
-    { name = "freemocap-plugin" },
+    { name = "freemocap-plugin-kit" },
     { name = "onnx" },
     { name = "onnxconverter-common" },
     { name = "onnxruntime" },
@@ -293,7 +293,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "deeplabcut", specifier = "==3.0.2" },
-    { name = "freemocap-plugin", path = "freemocap_plugin-0.1.0.dev0-py3-none-any.whl" },
+    { name = "freemocap-plugin-kit", path = "freemocap_plugin_kit-0.1.0.dev3-py3-none-any.whl" },
     { name = "onnx", specifier = "==1.22.0" },
     { name = "onnxconverter-common", specifier = "==1.16.0" },
     { name = "onnxruntime", specifier = "==1.30.0" },
@@ -309,11 +309,11 @@ requires-dist = [
 dev = [{ name = "pytest", specifier = "==9.1.1" }]
 
 [[package]]
-name = "freemocap-plugin"
-version = "0.1.0.dev0"
-source = { path = "freemocap_plugin-0.1.0.dev0-py3-none-any.whl" }
+name = "freemocap-plugin-kit"
+version = "0.1.0.dev3"
+source = { path = "freemocap_plugin_kit-0.1.0.dev3-py3-none-any.whl" }
 wheels = [
-    { filename = "freemocap_plugin-0.1.0.dev0-py3-none-any.whl", hash = "sha256:74910c912eb47c3317936cc8f269cfc2be299bd486fbb0742c9aeb0e065d4782" },
+    { filename = "freemocap_plugin_kit-0.1.0.dev3-py3-none-any.whl", hash = "sha256:b0c1e6ad8f6a0c195e795c27ccd9972769035f743777a877b608c14094d213a9" },
 ]
 
 [package.metadata]

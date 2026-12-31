@@ -3,9 +3,10 @@ name = "freemocap-deeplabcut-plugin"
 version = "0.1.0"
 description = "The DeepLabCut plugin of FreeMoCap"
 requires-python = "==3.13.18"
+license = "AGPL-3.0-or-later"
 dependencies = [
     "deeplabcut==3.0.2",
-    "freemocap-plugin",
+    "freemocap-plugin-kit",
     "onnx==1.22.0",
     "onnxruntime==1.30.0",
     "onnxscript==0.7.2",
@@ -30,6 +31,9 @@ module = "deeplabcut_plugin"
 systems = ["windows-x86_64", "macos-arm64", "linux-x86_64"]
 writes = { sidecar = "2.0.0-alpha.2", pipeline = "2.0.0-alpha.3" }
 
+[tool.freemocap.pack]
+include = ["../LICENSE"]
+
 [tool.uv]
 # FreeMoCap starts the module from this folder. An installed project would hold the full path of the folder, and not start after a move.
 package = false
@@ -48,8 +52,8 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
 torchvision = { index = "pytorch-cpu" }
-# Built from packages/freemocap-plugin of freemocap at 417a8ba6e. Not git: the computer of a user can have no git.
-freemocap-plugin = { path = "freemocap_plugin-0.1.0.dev0-py3-none-any.whl" }
+# Built from packages/freemocap-plugin-kit of freemocap at 4f1225a66. Not git: the computer of a user can have no git.
+freemocap-plugin-kit = { path = "freemocap_plugin_kit-0.1.0.dev3-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

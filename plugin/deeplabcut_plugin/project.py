@@ -1,12 +1,16 @@
 """Read what the conversion needs from the folder of a DeepLabCut (DLC) project. It does not load DLC, so it is fast."""
 
 import locale
+import textwrap
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from ruamel.yaml import YAML
+
+MIN_SIDE, MAX_SIDE = 32, 8192
+"""The limits of the width and the height of a picture, in pixels."""
 
 
 class ProjectError(ValueError):
@@ -31,8 +35,11 @@ def reading(path: Path) -> Iterator[None]:
     except ProjectError:
         raise
     except Exception as error:
-        text = " ".join(str(error).split())
-        raise ProjectError(f"Cannot read {path}: {type(error).__name__}: {text}") from error
+        text = textwrap.shorten(str(error), 200)
+        raise ProjectError(
+            f"Cannot read {path}. The file is damaged, or it is from a version of DeepLabCut that this plugin does not know. "
+            f"The plugin knows DeepLabCut 3.0. ({type(error).__name__}: {text})"
+        ) from error
 
 
 def read_yaml(path: Path) -> dict:
@@ -41,7 +48,10 @@ def read_yaml(path: Path) -> dict:
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        text = data.decode(locale.getencoding())
+        try:
+            text = data.decode(locale.getencoding())
+        except UnicodeDecodeError as error:
+            raise ProjectError(f"{path} has letters of another computer. Open it in a text editor and save it as UTF-8") from error
     return YAML(typ="safe", pure=True).load(text)
 
 
@@ -79,10 +89,17 @@ def find_runs(folder: Path) -> dict[str, Path]:
     return runs
 
 
+def bodyparts(run: Path) -> list[str]:
+    """The names of the points of a training run, in the order of its outputs. The names in `config.yaml` can be newer."""
+    path = run / "pytorch_config.yaml"
+    with reading(path):
+        return [str(part) for part in read_yaml(path)["metadata"]["bodyparts"]]
+
+
 def video_sizes(config: dict) -> list[tuple[int, int]]:
     """The sizes from `crop`, which is the full picture only when the project does not crop its videos."""
     crops = [(video or {}).get("crop") for video in (config.get("video_sets") or {}).values()]
     boxes = [tuple(map(int, crop.split(",") if isinstance(crop, str) else crop)) for crop in crops if crop]
-    if config.get("cropping") or any(x1 or y1 for x1, _, y1, _ in boxes):
-        return []
-    return sorted({(x2, y2) for _, x2, _, y2 in boxes})
+    sizes = sorted({(x2, y2) for _, x2, _, y2 in boxes})
+    cropped = config.get("cropping") or any(x1 or y1 for x1, _, y1, _ in boxes)
+    return [] if cropped or not all(MIN_SIDE <= side <= MAX_SIDE for size in sizes for side in size) else sizes

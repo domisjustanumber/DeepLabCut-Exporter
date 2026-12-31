@@ -1,9 +1,9 @@
 # Provenance
 
-`main` holds a copy of `tools/dlc_training/` and `tools/dlc_inference/` of
+The commits before this rebuild hold a copy of `tools/dlc_training/` and `tools/dlc_inference/` of
 [freemocap/skellytracker](https://github.com/freemocap/skellytracker), branch `development`, commit `d683dda4`
-(2026-12-01). This branch uses neither of them
-([ADR-6VE8](decisions/entries/6VE8-the-converter-is-a-plugin-of-freemocap.md)).
+(2026-12-01). The plugin uses neither of them
+([ADR-H18G](decisions/entries/H18G-a-plugin-that-uses-the-shared-plugin-kit.md)).
 
 These files are copies from that commit:
 

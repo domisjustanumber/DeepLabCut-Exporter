@@ -15,7 +15,7 @@ The STE rule does not apply to an imported skill. Its text stays as its source w
 
 This repository converts a trained project of the upstream library DeepLabCut (DLC) to ONNX files for
 skellytracker. The user brings the project. The converter is a plugin that FreeMoCap runs on the computer of the user
-([ADR-6VE8](decisions/entries/6VE8-the-converter-is-a-plugin-of-freemocap.md)).
+([ADR-H18G](decisions/entries/H18G-a-plugin-that-uses-the-shared-plugin-kit.md)).
 skellytracker and FreeMoCap run the result with no DLC installation.
 
 | Path | Role |
@@ -93,7 +93,7 @@ A blocked request fails the test.
   to the exporter environment. skellytracker brings ONNX Runtime. A second export environment can
   hold `onnxruntime`, but it must not run an ONNX file for a value of a check, a comparison, a
   report or a bundle. The one exception is the comparison of the plugin with DLC
-  ([ADR-5MSJ](decisions/entries/5MSJ-the-conversion-in-the-plugin-and-its-comparison.md)).
+  ([ADR-2PCW](decisions/entries/2PCW-the-conversion-its-limits-and-a-project-of-somebody-else.md)).
 - skellytracker is the ONNX host. Until its 2.0.0 pre-release, take it from GitHub at a
   full commit SHA. Then pin the pre-release. Do not write host code for a spec section.
 - Read `skellyspecs` and skellytracker on GitHub. Change them only with a PR, as

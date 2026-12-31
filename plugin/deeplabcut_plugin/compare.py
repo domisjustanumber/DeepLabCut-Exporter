@@ -14,8 +14,8 @@ MIN_SCORE = 0.4
 def make_test_input(project: Path, batch: int, width: int, height: int) -> tuple[np.ndarray, np.ndarray | None]:
     """A normalized input, and the picture that is its first entry. Without a labelled picture, all of it is random."""
     image = np.random.default_rng(0).standard_normal((batch, 3, height, width), np.float32)
-    file = next(iter(sorted(project.glob("labeled-data/*/*.png"))), None)
-    # `imread` cannot open each path of Windows. `imdecode` gives None for bytes that are no picture, and refuses zero bytes.
+    file = next(iter(sorted(project.glob("labeled-data/*/[!.]*.png"))), None)
+    # macOS writes files such as `._img.png` that are no pictures. `imread` cannot open each path of Windows. `imdecode` gives None for bytes that are no picture, and refuses zero bytes.
     data = np.empty(0, np.uint8) if file is None else np.fromfile(file, np.uint8)
     found = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
     if found is None:

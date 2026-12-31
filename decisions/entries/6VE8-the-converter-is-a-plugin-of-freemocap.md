@@ -1,6 +1,6 @@
 # 6VE8 — The converter is a plugin of FreeMoCap
 
-**Status:** accepted, 2026-12-30 (user: the plugin; a session: the folders and the pins).
+**Status:** superseded by [H18G](H18G-a-plugin-that-uses-the-shared-plugin-kit.md), 2026-12-30; accepted, 2026-12-30 (user: the plugin; a session: the folders and the pins).
 
 This entry supersedes [RG8Q](RG8Q-the-users-example-project-and-the-pins-of-the-import.md). Items 3, 5, 6, 8, 9 and 10 changed, and item 11 is gone.
 

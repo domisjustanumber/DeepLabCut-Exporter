@@ -21,8 +21,8 @@ These entries are `accepted`.
 |---|----------|--------|
 | [0001](entries/0001-decision-log-agents-md-and-private-data.md) | Decision log and its rules; `AGENTS.md` files hold the instructions; `plans/` is local; no private data | accepted |
 | [80CM](entries/80CM-kit-version-skipped-units-and-answers.md) | Kit version 1.0.0-alpha.0, the skipped units and the kit answers | accepted |
-| [5MSJ](entries/5MSJ-the-conversion-in-the-plugin-and-its-comparison.md) | The conversion: three files of the project in; one fp32 and one fp16 file at batch 3 out; the comparison with DLC before the model is handed over | accepted |
-| [6VE8](entries/6VE8-the-converter-is-a-plugin-of-freemocap.md) | The repository is a converter plugin of FreeMoCap for the DLC project of a user; it trains nothing and publishes no example; the folders and the pins | accepted |
+| [2PCW](entries/2PCW-the-conversion-its-limits-and-a-project-of-somebody-else.md) | The conversion from three project files to fp32 and fp16; the comparison with DLC; a project of somebody else runs and opens nothing | accepted |
+| [H18G](entries/H18G-a-plugin-that-uses-the-shared-plugin-kit.md) | A converter plugin of FreeMoCap for the DLC project of a user, on the shared plugin kit; no training and no example; the folders and the pins | accepted |
 
 ### Proposed
 

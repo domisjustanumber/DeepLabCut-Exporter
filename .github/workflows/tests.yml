@@ -23,6 +23,14 @@ jobs:
         with:
           version: "0.13.7"
       - run: uv sync --frozen
-      # The tests of the plugin also use the environment of the root folder.
+      # An install of FreeMoCap: only the files of the release zip, and only the packages that a user gets.
+      - run: |
+          uv run --frozen python -m freemocap_plugin_kit.pack plugin release
+          uv run --frozen python -m zipfile -e release/*.zip installed
+          uv sync --frozen --no-dev --project installed
+        shell: bash
+      # The tests also use the environment of the root folder.
       - run: uv run --frozen pytest
         working-directory: plugin
+        env:
+          PLUGIN_FOLDER: ${{ github.workspace }}/installed
